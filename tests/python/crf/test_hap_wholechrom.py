@@ -1,0 +1,105 @@
+"""Factorised pair decode (hap_decode mode "factor") in every decode mode: equals the full pair lattice per window
+and on the whole-chromosome lattice, with and without the peel passes; brute force on a tiny lattice."""
+import itertools
+import unittest
+
+import numpy as np
+import torch
+
+import python.crf.train_diploid_indel as tdi
+from python.crf.train_diploid_indel import hap_factor_pair_viterbi, hap_pair_score, infer_real_founder_pairs
+from tests.python.crf.test_hap_decode import _data, _forward_both, _model, _route
+
+PEEL = dict(beta=0.5, gamma=1.5, iters=2)
+
+
+def _m(K, seed=0, extra=False):
+    m = _model(K, extra=extra, seed=seed)
+    with torch.no_grad():
+        m.log_xo_scale.fill_(-3.0)               # switch costs > 0, as in the trained models
+    return m
+
+
+def _run(m, data, rb, K, **kw):
+    return infer_real_founder_pairs(m, data, K, device="cpu", route=True, row_bin=rb, knockout="homoroute",
+                                    preset="placedfix_hetdel_hs", **kw)
+
+
+class TestFactorEqualsPairLattice(unittest.TestCase):
+    def _check(self, decode, peel, hybrid, extra=False, own=False):
+        K = 5
+        for seed in (0, 1):
+            m = _m(K, seed, extra)
+            data, rb = _data(K, N=6, T=24, seed=seed + 7)            # 2 contigs x 3 windows
+            kw = dict(decode=decode)
+            if peel:
+                kw["peel"] = PEEL
+            if own:
+                o = np.ones(data.shape[:2], bool)
+                o[2, :8] = False; o[5, :8] = False                    # last window of each contig overlaps
+                kw["own"] = o
+            with _route(hybrid):
+                ref = _run(m, data, rb, K, **kw)
+                fac = _run(m, data, rb, K, hap_decode=dict(mode="factor"), **kw)
+            msk = kw["own"] if own else np.ones(data.shape[:2], bool)
+            for x, y in zip(ref, fac):
+                np.testing.assert_array_equal(x[msk], y[msk], err_msg=f"{decode} peel={peel} hyb={hybrid} s={seed}")
+
+    def test_window(self):
+        for peel in (False, True):
+            for hyb in (False, True):
+                self._check("viterbi", peel, hyb)
+        self._check("viterbi", True, True, extra=True)
+
+    def test_wholechrom(self):
+        for peel in (False, True):
+            for hyb in (False, True):
+                self._check("wholechrom", peel, hyb)
+        self._check("wholechrom", True, True, extra=True)
+        self._check("wholechrom", True, True, own=True)
+
+    def test_unsupported(self):
+        K = 5
+        m = _m(K)
+        data, rb = _data(K, N=6, T=24)
+        with _route(True):
+            with self.assertRaises(ValueError):
+                _run(m, data, rb, K, decode="wholechrom", hap_decode=dict(mode="alt"))
+            with self.assertRaises(ValueError):
+                _run(m, data, rb, K, hap_decode=dict(mode="factor"), posterior={})
+
+
+class TestFactorBruteForce(unittest.TestCase):
+    def test_tiny_lattice(self):
+        """Every pair path of a 2-founder (+ null) panel over 5 rows: the factorised path has the best score."""
+        K, T = 2, 5
+        for seed in range(3):
+            m = _m(K, seed)
+            data, _ = _data(K, N=2, T=T, seed=seed + 20)
+            _e, c, _t = _forward_both(m, data, K)
+            m._pairfree = True
+            _forward_both(m, data, K)
+            lo, hi = hap_factor_pair_viterbi(m, c)
+            got = hap_pair_score(m, lo, hi, c)
+            pairs = [(i, j) for i in range(K + 1) for j in range(i, K + 1)]
+            paths = list(itertools.product(range(len(pairs)), repeat=T))
+            best = torch.full((c.shape[0],), -float("inf"))
+            for chunk in range(0, len(paths), 4096):
+                pp = torch.tensor(paths[chunk:chunk + 4096])                     # [M,T]
+                L = torch.tensor([[pairs[q][0] for q in row] for row in pp.tolist()])
+                H = torch.tensor([[pairs[q][1] for q in row] for row in pp.tolist()])
+                for b in range(c.shape[0]):
+                    pf = m._pf
+                    sub = {k: (v[b:b + 1].expand(len(pp), *v.shape[1:]) if torch.is_tensor(v) else
+                               tuple(x[b:b + 1].expand(len(pp), *x.shape[1:]) for x in v) if isinstance(v, tuple)
+                               else v) for k, v in pf.items()}
+                    m._pf = sub
+                    s = hap_pair_score(m, L, H, c[b:b + 1].expand(len(pp), -1))
+                    m._pf = pf
+                    best[b] = torch.maximum(best[b], s.max())
+            m._pairfree = False
+            self.assertTrue(torch.allclose(got, best, atol=1e-4), (seed, got, best))
+
+
+if __name__ == "__main__":
+    unittest.main()
