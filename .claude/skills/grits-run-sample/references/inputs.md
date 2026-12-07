@@ -14,10 +14,22 @@ is tied to one specific 25-founder panel, so the index, lift and checkpoint must
 | `GRITS_INDEX` | FM-index of the 25 founder assemblies (`.fmd`), with `.fmd.ssa` and `.fmd.len.gz` beside it | Ask the lab for the v2 maize index (about 8 GB). To rebuild, see below. |
 | `GRITS_REF_PREFIX` | name of the reference assembly in the index (default `B73`) | For another panel, the assembly you built the lift against. |
 | `GRITS_LIFT` | anchor map from each founder to the reference, `-k 50 -s 200` | Ask the lab for its copy, or build one: `ropebwt3 lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa` takes about 4 min and 10 GB RAM. It must be k50/s200: the read-placement fix relies on dense anchors. |
-| `GRITS_CKPT` | the promoted model checkpoint (`v6cfullfe-stage2B/last.ckpt`, 23 MB) | Ask the lab. It is trained for exactly this panel. |
+| `GRITS_CKPT` | the promoted model checkpoint (`v6cfullfe-stage2B/last.ckpt`, 23 MB) | Download it from the GRITS release `model-v6cfullfe-stage2B` (see "Getting the checkpoint" below). It is trained for exactly this panel. |
 | `GRITS_PY`, `GRITS_LD` | Python with torch, pytorch_lightning, numpy, pandas | The repo's default pixi environment works: `pixi install` (its torch build supports CUDA; the `gpu` environment is not needed and currently fails to build `mamba-ssm`), then set `GRITS_PY` to its python and `GRITS_LD` to its `lib/`. |
 
 A GPU with about 30 GB free is strongly recommended.
+
+### Getting the checkpoint
+
+It is a release asset, not a file in the repository. Ask the user where to put it, then:
+
+```bash
+curl -L -o last.ckpt https://github.com/maize-genetics/grits/releases/download/model-v6cfullfe-stage2B/v6cfullfe-stage2B.last.ckpt
+echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  last.ckpt" | sha256sum -c      # must print: last.ckpt: OK
+```
+
+Set `GRITS_CKPT` to the downloaded file. Release page: https://github.com/maize-genetics/grits/releases/tag/model-v6cfullfe-stage2B. If the checksum fails or the file is far
+smaller than 23 MB, delete it and download again.
 
 ### The panel
 
