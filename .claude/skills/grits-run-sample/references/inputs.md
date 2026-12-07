@@ -19,9 +19,7 @@ is tied to one specific 25-founder panel, so the index, lift and checkpoint must
 
 A GPU with about 30 GB free is strongly recommended.
 
-### The panel
-
-## Getting the checkpoint
+### Getting the checkpoint
 
 It is a release asset, not a file in the repository. Ask the user where to put it, then:
 
@@ -32,6 +30,8 @@ echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  last.ckp
 
 Set `GRITS_CKPT` to the downloaded file. Release page: https://github.com/maize-genetics/grits/releases/tag/model-v6cfullfe-stage2B. If the checksum fails or the file is far
 smaller than 23 MB, delete it and download again.
+
+### The panel
 
 The 25 assemblies, in index order (this order is what the checkpoint expects; it comes from the index):
 B73, B97, CML103, CML228, CML247, CML277, CML322, CML333, CML52, CML69, HP301, Il14H, Ki11, Ki3, Ky21,
