@@ -9,7 +9,8 @@ then ropebwt_npy_to_matrix.py --anchor-dist-npy --emit-read-counts, grape_decode
 and the scoring of training_pilot_eval/score.py (hap_acc = per-haplotype accuracy against the row labels) plus
 the mirror-copy agreement ("repeat", as pilot1_decode/scripts/grape_compare.py) and decoded switches per
 chromosome per parent.
-MAP_DIR is <individual>/map with ../sim/sim.json (parents) next to it.
+MAP_DIR is <individual>/map with ../sim/sim.json (parents) next to it, or a packaged individual directory
+(matrix.npz + sim.json), which is first unpacked to OUT_DIR/unpacked/<individual>/{map,sim}.
 """
 import argparse, json, os, subprocess, sys
 from pathlib import Path
@@ -72,14 +73,40 @@ def score(map_dir, d, mode):
                 inpanel="in_panel=True" in route)
 
 
+MATRIX = "matrix.npz"
+
+
+def unpack(ind, out):
+    """Packaged individual (matrix.npz, sim.json) -> out/<ind>/map/reads.npy(+bins, gametes) and out/<ind>/sim/sim.json."""
+    import shutil
+    ind = Path(ind); d = out / ind.name
+    if not (d / "map" / "reads.npy").exists():
+        (d / "map").mkdir(parents=True, exist_ok=True); (d / "sim").mkdir(parents=True, exist_ok=True)
+        z = np.load(ind / MATRIX)
+        raw = np.concatenate([z["counts"].astype(np.int32), z["tern"].astype(np.int32), z["dist"].astype(np.int32),
+                              z["labels"].astype(np.int32)], axis=1)
+        np.save(d / "map" / "reads.npy", raw)
+        pd.DataFrame({"row": np.arange(len(raw)), "contig": z["contigs"][z["contig"]], "bin": z["bin"]}) \
+            .to_csv(d / "map" / "reads.npy.bins.tsv", sep="\t", index=False)
+        names = pd.read_csv(GRAPE / "training_pilot/calibration/founders.tsv", sep="\t").sort_values("index").founder
+        pd.DataFrame({"gameteIndex": range(K), "sampleName": names}).to_csv(d / "map" / "reads.npy.gametes.tsv", sep="\t", index=False)
+        shutil.copy(ind / "sim.json", d / "sim" / "sim.json")
+    return d / "map"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("maps", nargs="+")
     ap.add_argument("--gpu", default="0"); ap.add_argument("--modes", default="chrom,parents")
+    ap.add_argument("--matrix", default="matrix.npz", help="matrix_heldout.npz: score the out-of-panel variant "
+                    "against its relabelled truth (hidden founders carry no evidence)")
     a = ap.parse_args()
+    global MATRIX
+    MATRIX = a.matrix
     out = Path(a.out); modes = a.modes.split(",")
     dirs = []
-    for mp in map(Path, a.maps):
+    maps = [unpack(m, out / "unpacked") if (Path(m) / a.matrix).exists() else Path(m) for m in a.maps]
+    for mp in maps:
         for mode in modes:
             d = out / mode / mp.parent.name
             if not (d / "windowed.npy").exists():

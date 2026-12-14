@@ -21,6 +21,10 @@ Outputs (N = windows in the split, T = 512, K = 61):
   <split>.lin.npy      [N,T,K] int8     lineage id per founder at the row's marker (identical amplicon template
                                         = same id), for --tie-aware-loss
   <split>.ood.npy      [N,T] int8       all zero: every true founder is in the 61-founder panel
+With --variant heldout30 the per-individual matrix_heldout.npz is used where it exists (hide_accession.py) and
+the outputs are named <split>_heldout30.*: .ood.npy then marks rows whose true founder is hidden (bit 0 hap A,
+bit 1 hap B), .lin.npy gives the hidden columns ids 120/121 (lineage-mates of nothing), and .rowidx.npy indexes
+matrix_heldout.npz rows (its orig_row field maps back to matrix.npz).
 """
 import argparse, json, os, sys, tempfile
 from multiprocessing import Pool
@@ -88,8 +92,18 @@ def windows_for(z):
     return out
 
 
+VARIANT = None
+
+
+def mfile(d):
+    d = Path(d)
+    if VARIANT == "heldout30" and (d / "matrix_heldout.npz").exists():
+        return d / "matrix_heldout.npz"
+    return d / "matrix.npz"
+
+
 def count_windows(d):
-    z = np.load(Path(d) / "matrix.npz")
+    z = np.load(mfile(d))
     return len(windows_for(z))
 
 
@@ -118,7 +132,7 @@ def prov_bits(z, rows):
 
 def fill(job):
     i, d, w0, paths, lin_tab = job
-    z = np.load(Path(d) / "matrix.npz")
+    z = np.load(mfile(d))
     raw = np.concatenate([z["counts"].astype(np.int32), z["tern"].astype(np.int32), z["dist"].astype(np.int32),
                           z["labels"].astype(np.int32)], axis=1)
     wins = windows_for(z)
@@ -146,26 +160,38 @@ def fill(job):
     P = np.lib.format.open_memmap(paths["prov"], mode="r+"); P[w0:w0 + nw] = prov_bits(z, sel).reshape(nw, W); del P
     mk = z["marker"][sel].astype(np.int64)
     lin = np.where(mk[:, None] >= 0, lin_tab[np.clip(mk, 0, None)], np.arange(K, dtype=np.int8)[None, :])
+    if "hidden_cols" in z.files:
+        lin = lin.copy(); lin[:, z["hidden_cols"]] = np.array([120, 121], np.int8)
+        D = np.lib.format.open_memmap(paths["ood"], mode="r+"); D[w0:w0 + nw] = z["ood"][sel].reshape(nw, W); del D
     L = np.lib.format.open_memmap(paths["lin"], mode="r+"); L[w0:w0 + nw] = lin.reshape(nw, W, K); del L
     return i, [(c, j, n) for c, j, _, _, _, n in wins]
+
+
+def _setv(v):
+    global VARIANT
+    VARIANT = v
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--inds", required=True); ap.add_argument("--split", required=True)
     ap.add_argument("--out", required=True); ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--variant", default=None, choices=[None, "heldout30"])
     a = ap.parse_args()
+    global VARIANT
+    VARIANT = a.variant
     inds = pd.read_csv(a.inds, sep="\t")
     inds = inds[inds.split == a.split].reset_index(drop=True)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    tmp = out / f".tmp_{a.split}"; tmp.mkdir(exist_ok=True)
-    with Pool(a.workers) as pool:
+    tmp = out / f".tmp_{a.split}_{a.variant}"; tmp.mkdir(exist_ok=True)
+    name = a.split + (f"_{a.variant}" if a.variant else "")
+    with Pool(a.workers, initializer=_setv, initargs=(a.variant,)) as pool:
         nwin = pool.map(count_windows, inds.dir.tolist())
     inds["windows"] = nwin
     w0 = np.concatenate([[0], np.cumsum(nwin)[:-1]])
     N = int(np.sum(nwin))
-    paths = dict(npy=out / f"{a.split}.npy", orig=out / f"{a.split}.orig.npy", use=out / f"{a.split}.use.npy",
-                 rowidx=out / f"{a.split}.rowidx.npy", prov=out / f"{a.split}.prov.npy", lin=out / f"{a.split}.lin.npy",
+    paths = dict(npy=out / f"{name}.npy", orig=out / f"{name}.orig.npy", use=out / f"{name}.use.npy",
+                 rowidx=out / f"{name}.rowidx.npy", prov=out / f"{name}.prov.npy", lin=out / f"{name}.lin.npy",
                  tmp=tmp)
     np.lib.format.open_memmap(paths["npy"], mode="w+", dtype=np.int8, shape=(N, W, 3 * K + 2))
     np.lib.format.open_memmap(paths["orig"], mode="w+", dtype=bool, shape=(N, W))
@@ -173,20 +199,21 @@ def main():
     np.lib.format.open_memmap(paths["rowidx"], mode="w+", dtype=np.int16, shape=(N, W))
     np.lib.format.open_memmap(paths["prov"], mode="w+", dtype=np.int8, shape=(N, W))
     np.lib.format.open_memmap(paths["lin"], mode="w+", dtype=np.int8, shape=(N, W, K))
-    np.save(out / f"{a.split}.ood.npy", np.zeros((N, W), np.int8))
+    np.save(out / f"{name}.ood.npy", np.zeros((N, W), np.int8))
+    paths["ood"] = out / f"{name}.ood.npy"
     lin_tab = lineage_table()
     jobs = [(i, d, int(w0[i]), paths, lin_tab) for i, d in enumerate(inds.dir)]
     rows = []
-    with Pool(a.workers) as pool:
+    with Pool(a.workers, initializer=_setv, initargs=(a.variant,)) as pool:
         for i, wins in pool.imap_unordered(fill, jobs, chunksize=4):
             for k, (c, j, n) in enumerate(wins):
                 rows.append((int(w0[i]) + k, i, inds["sample"][i], c, j, n))
-    np.save(out / f"{a.split}.ind.npy", np.repeat(np.arange(len(inds), dtype=np.int32), nwin))
+    np.save(out / f"{name}.ind.npy", np.repeat(np.arange(len(inds), dtype=np.int32), nwin))
     pd.DataFrame(sorted(rows), columns=["window", "individual", "sample", "contig", "window_in_contig", "contig_rows"]) \
-        .to_csv(out / f"{a.split}.windows.tsv", sep="\t", index=False)
-    inds.drop(columns=["dir"]).assign(first_window=w0).to_csv(out / f"{a.split}.individuals.tsv", sep="\t", index=False)
+        .to_csv(out / f"{name}.windows.tsv", sep="\t", index=False)
+    inds.drop(columns=["dir"]).assign(first_window=w0).to_csv(out / f"{name}.individuals.tsv", sep="\t", index=False)
     tmp.rmdir()
-    print(f"{a.split}: {len(inds)} individuals, {N} windows "
+    print(f"{name}: {len(inds)} individuals, {N} windows "
           f"(per individual min {min(nwin)} median {int(np.median(nwin))} max {max(nwin)})", flush=True)
 
 
