@@ -16,6 +16,7 @@ Outputs in OUT_DIR:
                       h    contamination / index hop: template of a random founder at the same marker
                       c    PCR chimera between the individual's two templates
                       p    template carries the individual's private variant (sample differs from the assembly)
+                      r    the haplotype's template at this marker was replaced by another founder's (replace_rate)
                       s    one or more sequencing errors (substitutions or 1-bp indels)
                       o    off-target read (not used by default)
   truth.bed           chrom start end hapA hapB (founder names), one line per constant segment
@@ -50,6 +51,12 @@ DEFAULT_PARAMS = dict(
     chimera_rate=0.0,
     # private variants: per individual haplotype and marker, probability the template carries one new SNP
     private_rate=0.0,
+    # allele replacement: per individual haplotype and marker, probability the haplotype's amplicon is another
+    # founder's (different) template there (assembly/phasing error, gene conversion, short non-founder segment)
+    replace_rate=0.0,
+    # PCR jackpot errors: per marker and template, Poisson(pcr_events) early-cycle substitutions, each copied
+    # into a fraction 2^-U (U ~ uniform[1, pcr_max_cycle]) of that template's reads
+    pcr_events=0.0, pcr_max_cycle=8.0,
     revcomp=False,
 )
 
@@ -217,6 +224,17 @@ def sim_reads(calib, eff, p, ha, hb, depth, minor, rng):
         fa, fb = founder_at(ha, c, pos), founder_at(hb, c, pos)
         d = int(depth[m])
         ta, tb = calib.tmpl[m][fa], calib.tmpl[m][fb]
+        repl = [False, False]
+        if p["replace_rate"] > 0:
+            for j in range(2):
+                t = (ta, tb)[j]
+                if t is not None and rng.random() < p["replace_rate"]:
+                    cand = [g for g in calib.avail[m] if not np.array_equal(calib.tmpl[m][g], t)]
+                    if cand:
+                        t2 = calib.tmpl[m][int(rng.choice(cand))]
+                        if j == 0: ta = t2
+                        else: tb = t2
+                        repl[j] = True
         priv = [None, None]
         for j, t in enumerate((ta, tb)):
             if t is not None and p["private_rate"] > 0 and rng.random() < p["private_rate"]:
@@ -227,7 +245,8 @@ def sim_reads(calib, eff, p, ha, hb, depth, minor, rng):
         TB = priv[1] if priv[1] is not None else tb
         row = dict(marker=calib.markers.marker[m], hapA=calib.founders[fa], hapB=calib.founders[fb], depth=d,
                    reads_A=0, reads_B=0, reads_hop=0, reads_chim=0, reads_err=0,
-                   private_A=int(priv[0] is not None), private_B=int(priv[1] is not None))
+                   private_A=int(priv[0] is not None), private_B=int(priv[1] is not None),
+                   replaced_A=int(repl[0]), replaced_B=int(repl[1]))
         if d <= 0 or (TA is None and TB is None):
             mrows.append(row); continue
         ea = eff[m, fa] if TA is not None else 0.0
@@ -245,8 +264,8 @@ def sim_reads(calib, eff, p, ha, hb, depth, minor, rng):
         na = rng.binomial(nab, pa)
         nb = nab - na
         seqs, kinds, gs = [], [], []
-        if na: seqs += [TA] * na; kinds += ["a" + ("p" if priv[0] is not None else "")] * na; gs += [fa] * na
-        if nb: seqs += [TB] * nb; kinds += ["b" + ("p" if priv[1] is not None else "")] * nb; gs += [fb] * nb
+        if na: seqs += [TA] * na; kinds += ["a" + ("p" if priv[0] is not None else "") + ("r" if repl[0] else "")] * na; gs += [fa] * na
+        if nb: seqs += [TB] * nb; kinds += ["b" + ("p" if priv[1] is not None else "") + ("r" if repl[1] else "")] * nb; gs += [fb] * nb
         for _ in range(nc):
             first, second = (TA, TB) if rng.random() < 0.5 else (TB, TA)
             L = min(len(first), len(second))
@@ -270,6 +289,22 @@ def sim_reads(calib, eff, p, ha, hb, depth, minor, rng):
         else:
             rate = rng.gamma(p["error_shape"], p["base_error"] / p["error_shape"], size=n)
         err = add_subs(R, lens, rate, rng)
+        if p["pcr_events"] > 0:
+            tmpl_of = np.array([0 if k[0] == "a" else (1 if k[0] == "b" else 2) for k in kinds])
+            for j in (0, 1):
+                idx = np.flatnonzero(tmpl_of == j)
+                if len(idx) == 0:
+                    continue
+                for _ in range(rng.poisson(p["pcr_events"])):
+                    f = 2.0 ** (-rng.uniform(1.0, p["pcr_max_cycle"]))
+                    hit = idx[rng.random(len(idx)) < f]
+                    if len(hit) == 0:
+                        continue
+                    pos = int(rng.integers(int(lens[hit].min())))
+                    old_b = R[hit[0], pos]
+                    nb_ = BASES[(np.searchsorted(BASES, old_b) + rng.integers(1, 4)) % 4] if old_b in BASES else BASES[0]
+                    R[hit, pos] = nb_
+                    err[hit] = True
         out_seqs = [R[i, :lens[i]] for i in range(n)]
         if p["indel_error"] > 0:
             ni = rng.random(n) < p["indel_error"] * lens
