@@ -38,6 +38,8 @@ def one(spec):
         params = dict(PAR)
         if spec.get("total_reads") and spec["total_reads"] > 0:
             params["total_reads"] = int(spec["total_reads"])
+        if "cm_per_mb" in spec and spec["cm_per_mb"] == spec["cm_per_mb"]:
+            params["cm_per_mb"] = float(spec["cm_per_mb"])
         s = sg.sim_individual(CAL, EFF, dict(sample=spec["sample"], seed=int(spec["seed"]), cross=spec["cross"],
                                              parents=spec["parents"].split(","), profile=int(spec["profile"])),
                               params, out / "sim")
