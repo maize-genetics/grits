@@ -9,14 +9,17 @@ Windows follow pilot1_decode/scripts/grape_prepare.py, with all 61 founders kept
 The flat padded rows are then converted by src/python/crf/ropebwt_npy_to_matrix.py itself (--anchor-dist-npy
 --emit-read-counts, window 512), so the layout is exactly ternary(61) | gA gB | distance(61) | count(61), int8.
 
-Outputs (N = windows in the split, T = 512, K = 61):
+Outputs are named <prefix>_<inpanel|heldout30>_<split>.* (default prefix grape_rhampseq); below <split> stands
+for that name. (N = windows in the split, T = 512, K = 61):
   <split>.npy          [N,T,185] int8   the training matrix
   <split>.orig.npy     [N,T] bool       True = original row; False = mirror copy (n < 512 contigs only)
   <split>.use.npy      [N,T] bool       grape_prepare's "use" mask: each original row exactly once per individual
                                         (overlap between windows of long contigs split at the middle)
   <split>.rowidx.npy   [N,T] int16      row index into the individual's matrix.npz
   <split>.ind.npy      [N] int32        individual index (line in <split>.individuals.tsv)
-  <split>.windows.tsv  window, individual, sample, contig, window_in_contig, contig_rows
+  <split>.windows.tsv  per-window metadata (so windows from another windowing scheme / data type can be
+                       concatenated later): window, individual, sample, contig, window_in_contig, contig_rows,
+                       original_rows_in_window, mirror_padded, windowing, data_type, split, variant
   <split>.prov.npy     [N,T] int8       row provenance bits (simulate_alleles.py PROV_* convention), see README
   <split>.lin.npy      [N,T,K] int8     lineage id per founder at the row's marker (identical amplicon template
                                         = same id), for --tie-aware-loss
@@ -177,6 +180,8 @@ def main():
     ap.add_argument("--inds", required=True); ap.add_argument("--split", required=True)
     ap.add_argument("--out", required=True); ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--variant", default=None, choices=[None, "heldout30"])
+    ap.add_argument("--prefix", default="grape_rhampseq", help="file prefix; names are <prefix>_<inpanel|heldout30>_<split>.*")
+    ap.add_argument("--data-type", default="rhampseq")
     a = ap.parse_args()
     global VARIANT
     VARIANT = a.variant
@@ -184,7 +189,7 @@ def main():
     inds = inds[inds.split == a.split].reset_index(drop=True)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     tmp = out / f".tmp_{a.split}_{a.variant}"; tmp.mkdir(exist_ok=True)
-    name = a.split + (f"_{a.variant}" if a.variant else "")
+    name = f"{a.prefix}_{a.variant or 'inpanel'}_{a.split}"
     with Pool(a.workers, initializer=_setv, initargs=(a.variant,)) as pool:
         nwin = pool.map(count_windows, inds.dir.tolist())
     inds["windows"] = nwin
@@ -209,9 +214,16 @@ def main():
             for k, (c, j, n) in enumerate(wins):
                 rows.append((int(w0[i]) + k, i, inds["sample"][i], c, j, n))
     np.save(out / f"{name}.ind.npy", np.repeat(np.arange(len(inds), dtype=np.int32), nwin))
-    pd.DataFrame(sorted(rows), columns=["window", "individual", "sample", "contig", "window_in_contig", "contig_rows"]) \
-        .to_csv(out / f"{name}.windows.tsv", sep="\t", index=False)
-    inds.drop(columns=["dir"]).assign(first_window=w0).to_csv(out / f"{name}.individuals.tsv", sep="\t", index=False)
+    wt = pd.DataFrame(sorted(rows), columns=["window", "individual", "sample", "contig", "window_in_contig", "contig_rows"])
+    orig = np.load(paths["orig"], mmap_mode="r")
+    wt["original_rows_in_window"] = np.asarray(orig).sum(1)[wt.window.to_numpy()]
+    wt["mirror_padded"] = (wt.contig_rows < W).astype(int)
+    wt["windowing"] = f"mirror{W}"
+    wt["data_type"] = a.data_type
+    wt["split"] = a.split
+    wt["variant"] = a.variant or "inpanel"
+    wt.to_csv(out / f"{name}.windows.tsv", sep="\t", index=False)
+    inds.drop(columns=["dir"]).assign(first_window=w0, data_type=a.data_type).to_csv(out / f"{name}.individuals.tsv", sep="\t", index=False)
     tmp.rmdir()
     print(f"{name}: {len(inds)} individuals, {N} windows "
           f"(per individual min {min(nwin)} median {int(np.median(nwin))} max {max(nwin)})", flush=True)
