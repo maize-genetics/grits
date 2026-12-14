@@ -30,11 +30,16 @@ CALIB = Path("/local/workdir/zrm22/HackathonJun2026/grits_workdir/grape/training
 NAMES = pd.read_csv(CALIB / "founders.tsv", sep="\t").sort_values("index").founder.tolist()
 group = lambda n: n.split("-")[0]
 IDT = None
+TLEN = None
 
 
 def init(identity_path):
-    global IDT
+    global IDT, TLEN
     IDT = np.load(identity_path, mmap_mode="r")
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from template_identity import load_templates
+    TLEN = np.array([[len(s) if s is not None else 0 for s in tm] for tm in load_templates()], np.int32)
 
 
 def hide(job):
@@ -52,6 +57,24 @@ def hide(job):
     keep = nz.any(1)
     rmax = cnt.max(1)
     reads_dropped = int(z["counts"].max(1)[~keep].sum())
+    # approximation check: a dropped row's reads come from a hidden haplotype's template; if some visible founder's
+    # template is within 1 edit of it, a real index without the accession would probably still have placed them
+    # (refmap keeps reads within --err-max-events=1), so those reads are lost here but not in reality
+    reads_dropped_near = 0
+    for r in np.flatnonzero(~keep):
+        m = int(z["marker"][r])
+        if m < 0:
+            continue
+        src = z["labels"][r, 1] if z["n_hapB"][r] > z["n_hapA"][r] else z["labels"][r, 0]
+        if src not in hid:
+            continue
+        idt = np.asarray(IDT[m, src, vis], dtype=np.float32)
+        ok = idt >= 0
+        if ok.any():
+            j = np.argmax(np.where(ok, idt, -2))
+            edits = (1.0 - idt[j]) * max(TLEN[m, src], TLEN[m, vis[j]])
+            if edits <= 1.5:
+                reads_dropped_near += int(z["n_reads"][r])
     # merge rows with identical (contig, bin, remaining set)
     key = pd.DataFrame({"c": z["contig"], "b": z["bin"], "s": [r.tobytes() for r in np.packbits(nz, axis=1)]})
     idx = np.flatnonzero(keep)
@@ -109,7 +132,7 @@ def hide(job):
     np.savez_compressed(d / "matrix_heldout.npz", **out)
     labcells = int((z["labels"] >= 0).sum())
     return dict(sample=sample, hidden=acc, rows_before=n0, rows_after=ng, rows_dropped=int((~keep).sum()),
-                rows_merged=int(keep.sum() - ng), reads_before=reads0, reads_dropped=reads_dropped,
+                rows_merged=int(keep.sum() - ng), reads_before=reads0, reads_dropped=reads_dropped, reads_dropped_within1edit=reads_dropped_near,
                 label_cells_relabelled=n_rel, label_cells=int((out["labels"] >= 0).sum()),
                 relabel_same_group=n_same_group, relabel_no_hidden_template=n_fallback,
                 rows_with_hidden_label=int((ood > 0).sum()))
@@ -139,7 +162,8 @@ def main():
     h = df[df.hidden.notna()]
     print(f"hidden: {len(h)} of {len(df)} individuals; per split {h.groupby('split').size().to_dict()}")
     print(f"rows dropped {h.rows_dropped.sum() / h.rows_before.sum():.4f}, merged {h.rows_merged.sum() / h.rows_before.sum():.4f}, "
-          f"reads dropped {h.reads_dropped.sum() / h.reads_before.sum():.4f}; label cells relabelled "
+          f"reads dropped {h.reads_dropped.sum() / h.reads_before.sum():.4f} (of which hidden template within 1 edit of a visible "
+          f"one: {h.reads_dropped_within1edit.sum() / max(1, h.reads_dropped.sum()):.4f}); label cells relabelled "
           f"{h.label_cells_relabelled.sum() / h.label_cells.sum():.4f}; same species group "
           f"{h.relabel_same_group.sum() / max(1, h.label_cells_relabelled.sum()):.4f}; no hidden template "
           f"{h.relabel_no_hidden_template.sum() / max(1, h.label_cells_relabelled.sum()):.4f}")
