@@ -1,0 +1,1 @@
+{"base_error": 0.0013, "pcr_events": 0.6, "eff_sigma": 0.3, "eff_dropout": 0.05, "eff_dropout_factor": 0.0, "balance_kappa": 60, "error_shape": 1.5, "private_rate": 0.035, "chimera_rate": 0.03, "hop_rate": 0.0015, "replace_rate": 0.012}

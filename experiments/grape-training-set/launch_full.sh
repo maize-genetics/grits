@@ -6,6 +6,7 @@ W=/local/workdir/zrm22/HackathonJun2026/grits_workdir/grape-wt/experiments/grape
 export LD_LIBRARY_PATH=/local/workdir/zrm22/HackathonJun2026/test_crf_relatedness/.pixi/envs/default/lib
 P=/local/workdir/zrm22/HackathonJun2026/test_crf_relatedness/.pixi/envs/default/bin/python
 cd $OUT
+mkdir -p $OUT/tmp
 rm -f $OUT/tmp/STOP_WATCHDOG
 nohup $W/load_watchdog.sh $OUT/tmp/PAUSE $OUT/tmp/STOP_WATCHDOG > $OUT/tmp/watchdog.log 2>&1 &
 echo $! > $OUT/tmp/watchdog.pid
