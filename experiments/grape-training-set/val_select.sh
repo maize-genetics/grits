@@ -7,6 +7,7 @@ tag=$1 ck=$2 gpu=$3 set=${4:-inpanel}
 H=$(cd "$(dirname "$0")" && pwd)
 E=/local/workdir/zrm22/HackathonJun2026/test_crf_relatedness/.pixi/envs/default; export LD_LIBRARY_PATH=$E/lib
 O=/local/workdir/zrm22/HackathonJun2026/grits_workdir/grape/model_eval
+mkdir -p $O/$tag
 if [ $set = hidden ]; then
   $E/bin/python $H/eval_k61.py $O/$tag/val_hidden $(cat $O/val_hidden75.txt) --ckpt $ck --modes all --matrix matrix_heldout_s.npz \
     --unpacked $O/unpacked_val_hidden_s --prep $O/prep_val_hidden --gpu $gpu > $O/$tag/val_hidden.log 2>&1

@@ -33,11 +33,19 @@ for t in tags:
     f = d / "test_hidden" / "scores.tsv"
     if f.exists():
         s = pd.read_csv(f, sep="\t")
+        sm = d / "test_hidden" / "scores_smooth.tsv"
+        sm = pd.read_csv(sm, sep="\t") if sm.exists() else None
         for mode, x in s.groupby("mode"):
-            T2.append(dict(model=t, mode=mode, n=len(x), hap_acc=x.hap_acc.mean(), hap_ibd=x.hap_ibd.mean(),
-                           pair_exact=x.pair_exact.mean(), hap_acc_visible_rows=x.hap_acc_vis.mean(),
-                           hap_acc_hidden_rows=x.hap_acc_ood.mean(), hap_ibd_hidden_rows=x.hap_ibd_ood.mean(),
-                           sw_called=x.sw_called.mean(), sw_true=x.sw_true.mean()))
+            r = dict(model=t, mode=mode, n=len(x), hap_acc_old=x.hap_acc.mean(), hap_ibd_old=x.hap_ibd.mean(),
+                     hidden_rows_acc_old=x.hap_acc_ood.mean())
+            if sm is not None:
+                y = sm[sm["mode"] == mode]
+                r.update(hap_acc_smooth=y.hap_acc.mean(), hap_ibd_smooth=y.hap_ibd.mean(), hidden_rows_acc_smooth=y.hap_acc_ood.mean(),
+                         sw_true_smooth=y.sw_true.mean())
+            if "hap_ibd_truefounder" in x:
+                r.update(identical_to_true_founder=x.hap_ibd_truefounder.mean(), hidden_rows_identical_to_true=x.hap_ibd_truefounder_ood.mean())
+            r.update(visible_rows_acc=x.hap_acc_vis.mean(), sw_called=x.sw_called.mean())
+            T2.append(r)
     p = d / "pilot1"
     if (p / "per_sample.tsv").exists():
         D = pd.read_csv(p / "per_sample.tsv", sep="\t"); I = pd.read_csv(p / "ibd_rescore.tsv", sep="\t")
@@ -55,7 +63,7 @@ for t in tags:
                            pair_exact=i.pair_strict.mean(), sw_called=(x.swa.median() + x.swb.median()) / 2,
                            sw_true=x.true_sw.median()))
 txt = []
-for name, T in (("Test split, in-panel individuals", T1), ("Test split, hidden-accession individuals (relabelled truth)", T2),
+for name, T in (("Test split, in-panel individuals", T1), ("Test split, hidden-accession individuals: old marker-by-marker relabel (_old), smoothed path relabel (_smooth), and relabel-independent identical-to-true-founder", T2),
                 ("Real F2-35 x DVIT2027 libraries (medians over 32)", T3), ("Simulated F2-35 x DVIT2027 F1s (17 usable)", T4)):
     if T:
         txt += [f"## {name}", "", md(pd.DataFrame(T)), ""]
