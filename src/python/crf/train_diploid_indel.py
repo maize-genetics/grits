@@ -231,8 +231,10 @@ class IndelDiploidAffinityDataset(IndelDiploidDataset):
     has no calibration constants to shift, just mean/centered-mean over the
     MATCH view) attached to every window of the individual."""
     def __init__(self, data, num_parents, windows_per_individual, lin=None,
-                 train_homo_scale=False, prov=None, aff_target=None, aff_pred=None, ood=None):
+                 train_homo_scale=False, prov=None, aff_target=None, aff_pred=None, ood=None,
+                 rmask=None):
         super().__init__(data, num_parents, lin)
+        self.rmask = rmask                # [N,T] bool loss row mask (--row-mask), None = all rows
         self.prov = prov                  # [N,T] int8 row provenance (--supervised-heads)
         self.ood = ood                    # [N,T] int8 held-out sidecar (bit 0/1: hap1/hap2 hidden)
         self.aff_target = aff_target      # [N/G,K] per-individual or [N,K] per-window affinity
@@ -265,6 +267,8 @@ class IndelDiploidAffinityDataset(IndelDiploidDataset):
             out["prov"] = torch.tensor(np.asarray(self.prov[idx], dtype=np.int64))
         if self.ood is not None:
             out["ood"] = torch.tensor(np.asarray(self.ood[idx], dtype=np.int64))
+        if self.rmask is not None:
+            out["rmask"] = torch.tensor(np.asarray(self.rmask[idx], dtype=bool))
         if self.aff_target is not None:
             j = idx if len(self.aff_target) == len(self.data) else idx // self.G
             out["aff_target"] = torch.tensor(self.aff_target[j], dtype=torch.float32)
@@ -294,7 +298,8 @@ def individual_affinity_target(data, lin, num_parents, G):
 def make_indel_diploid_affinity_splits(path, num_parents, val_frac, test_frac, G, limit_n=0,
                                        split_seed=0, legacy_tail_split=False, lin_path=None,
                                        train_homo_scale=False, prov_path=None, aff_targets=False,
-                                       aff_pred_path=None, aff_target_scope="individual", ood_path=None):
+                                       aff_pred_path=None, aff_target_scope="individual", ood_path=None,
+                                       rmask_path=None):
     """Individual-aligned split, same boundaries as
     make_indel_diploid_individual_splits (mirrors train_diploid.py's
     make_diploid_affinity_splits intent)."""
@@ -309,6 +314,7 @@ def make_indel_diploid_affinity_splits(path, num_parents, val_frac, test_frac, G
     prov = None if prov_path is None else np.load(prov_path, mmap_mode="r")[:N]
     aff_pred = None if aff_pred_path is None else np.load(aff_pred_path)[:n_ind]
     ood = None if ood_path is None else np.load(ood_path, mmap_mode="r")[:N]
+    rmask = None if rmask_path is None else np.load(rmask_path, mmap_mode="r")[:N]
 
     def mk(rows):
         ids = rows[::G] // G
@@ -323,7 +329,8 @@ def make_indel_diploid_affinity_splits(path, num_parents, val_frac, test_frac, G
                                                    1 if aff_target_scope == "window" else G)
                         if aff_targets else None),
             aff_pred=None if aff_pred is None else aff_pred[ids],
-            ood=None if ood is None else ood[rows])
+            ood=None if ood is None else ood[rows],
+            rmask=None if rmask is None else np.asarray(rmask[rows], dtype=bool))
     print(f"IndelDiploid(affinity) {Path(path).name}: N={N:,} individuals={n_ind} "
           f"train={len(splits[0]):,} val={len(splits[1]):,} test={len(splits[2]):,} "
           f"split={'legacy-tail' if legacy_tail_split else f'shuffled(seed={split_seed})'}")
@@ -823,7 +830,7 @@ class GRITSCRFDiploidIndel(pl.LightningModule):
         e1, e2 = eq(h1), eq(h2)
         return (e1[..., self.pi] & e2[..., self.pj]) | (e1[..., self.pj] & e2[..., self.pi])
 
-    def head_targets(self, h1, h2, lin, prov=None, tern=None, ood=None):
+    def head_targets(self, h1, h2, lin, prov=None, tern=None, ood=None, rmask=None):
         """Simulator-truth targets for --supervised-heads (masks: True = row counts).
           gate   [B,T]   row clean per simulate_alleles.prov_is_clean (needs prov)
           switch [B,T-1] lineage-aware switch between rows t and t+1 (no pair state
@@ -863,6 +870,12 @@ class GRITSCRFDiploidIndel(pl.LightningModule):
                 sup = tern.gather(2, hs.clamp(max=Kf - 1).unsqueeze(-1)).squeeze(-1).round() == 1
                 out["gate"] = (prov >= 0) & real_src & sup
                 out["gate_mask"] = (prov >= 0) & real_src
+        if rmask is not None:       # --row-mask: per-row targets only on kept rows; the window
+            out["switch_mask_xo"] = out["switch_mask"]      # crossover count still spans every row
+            out["switch_mask"] = out["switch_mask"] & rmask[:, 1:] & rmask[:, :-1]
+            for k in ("het_mask", "gate_mask", "dos_mask", "ood_mask"):
+                if k in out:
+                    out[k] = out[k] & rmask
         return out
 
     def head_loss(self, heads, tg, aff_target=None):
@@ -871,7 +884,7 @@ class GRITSCRFDiploidIndel(pl.LightningModule):
             l = F.binary_cross_entropy_with_logits(logit.float(), y.float(), reduction="none")
             m = m.float()
             return (l * m).sum() / m.sum().clamp_min(1.0)
-        n_sw = (tg["switch"] & tg["switch_mask"]).float().sum(1)
+        n_sw = (tg["switch"] & tg.get("switch_mask_xo", tg["switch_mask"])).float().sum(1)
         lam = heads["xo_lam"].float().clamp_min(1e-8)
         parts = {"switch": bce(-heads["c"][:, 1:], tg["switch"], tg["switch_mask"]),
                  "xo": (lam - n_sw * torch.log(lam)).mean(),                 # Poisson NLL
@@ -897,12 +910,14 @@ class GRITSCRFDiploidIndel(pl.LightningModule):
         self._head_parts = None
         if self.supervised_heads == "stage1":
             tg = self.head_targets(h1, h2, batch["lin"], batch.get("prov"), tern=X[..., 0],
-                                   ood=batch.get("ood"))
+                                   ood=batch.get("ood"), rmask=batch.get("rmask"))
             loss, self._head_parts = self.head_loss(self._heads, tg, batch.get("aff_target"))
             return loss, loss, g, c, emis_p, tags
         if self.supervised_heads != "off":
-            crf = crf_nll_prior(emis_p, c, self.nsw_pair, self.stay_bonus,
-                                self._allowed_pairs(h1, h2, batch["lin"]),
+            allowed = self._allowed_pairs(h1, h2, batch["lin"])
+            if "rmask" in batch:    # --row-mask: a masked row's label is not enforced (any state allowed)
+                allowed = allowed | ~batch["rmask"].unsqueeze(-1)
+            crf = crf_nll_prior(emis_p, c, self.nsw_pair, self.stay_bonus, allowed,
                                 self._trans_prior, self._init_prior, self._seg_prior)
             return crf, crf, g, c, emis_p, tags
         if self.tie_aware_loss and "lin" in batch:
@@ -2008,6 +2023,11 @@ def parse_args():
     p.add_argument("--lineage-labels", default=None,
                    help="[N,T,K] int8 per-row lineage sidecar (default with --tie-aware-loss: "
                         "<data minus .npy>.lin.npy, written by gen_training_data.py)")
+    p.add_argument("--row-mask", default=None,
+                   help="[N,T] bool sidecar (e.g. grape <data>.orig.npy, False = mirror-copy row): False rows "
+                        "are left out of the supervised-heads losses (stage1 per-row head targets; the window "
+                        "crossover count still spans all rows) and their labels are not enforced in the stage2 "
+                        "CRF NLL. Needs --founder-affinity. Default: every row counts")
     p.add_argument("--allow-hparam-mismatch", action="store_true",
                    help="Proceed even if --warm-start-ckpt was trained with different "
                         "model hparams (time_local_emis, homo_penalty, ...) than this "
@@ -2053,7 +2073,8 @@ def main():
             aff_targets=args.supervised_heads == "stage1" and args.aff_source == "head",
             aff_pred_path=args.aff_pred, aff_target_scope=args.aff_target_scope,
             ood_path=(str(Path(args.data).with_suffix("")) + ".ood.npy"
-                      if args.extra_heads and args.supervised_heads == "stage1" else None))
+                      if args.extra_heads and args.supervised_heads == "stage1" else None),
+            rmask_path=args.row_mask)
     elif args.adaptive_homo:
         train_ds, val_ds, _ = make_indel_diploid_individual_splits(
             args.data, args.num_parents, args.val_frac, args.test_frac,
