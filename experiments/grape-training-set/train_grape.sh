@@ -11,7 +11,11 @@ E=/local/workdir/zrm22/HackathonJun2026/test_crf_relatedness/.pixi/envs/default
 export LD_LIBRARY_PATH=$E/lib PYTHONPATH=$WT/src
 G=/local/workdir/zrm22/HackathonJun2026/grits_workdir/grape/models
 DATA=$G/_data/grape_${var}_trval_G24.npy
-BASE="--data $DATA --workdir $G --num-parents 61 --windows-per-individual 24 --legacy-tail-split --val-frac 0.0475238095 --test-frac 0.0002857143
+# validation = the first 249 validation-file individuals (stage 1); stage 2 (CRF validation ~1.6 batches/s at batch 4)
+# uses the first 100 (VAL100=1): --val-frac 100.5/5250, --test-frac 150.5/5250 -> train 5000, val 100, unused 150
+if [ "${VAL100:-0}" = 1 ]; then SPLIT="--val-frac 0.0191428571 --test-frac 0.0286666667"
+else SPLIT="--val-frac 0.0475238095 --test-frac 0.0002857143"; fi
+BASE="--data $DATA --workdir $G --num-parents 61 --windows-per-individual 24 --legacy-tail-split $SPLIT
  --time-local-emis --homo-penalty 3.0 --spike-skip --founder-affinity --precision bf16-mixed --tie-aware-loss --pair-emission mixture
  --het-prior off --gate-target support --aff-source reads --emission likelihood --no-distance --extra-heads --no-null
  --row-mask ${DATA%.npy}.orig.npy --num-workers 6"

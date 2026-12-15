@@ -22,6 +22,10 @@ INPUTS = ("windowed.npy", "map.tsv", "all_founders.txt", "window_founders.npy")
 
 def prep_all61(src, d):
     d.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([PY, str(SCRIPTS / "grape_prepare.py"), str(src), str(d), "--only", ",".join(NAMES)],
+                       capture_output=True, text=True)
+    if r.returncode:            # e.g. sim00018: no chromosome with >= 64 rows (failed for the maize run too)
+        (d / "prepare.err").write_text(r.stderr); return
     log = subprocess.run([PY, str(SCRIPTS / "grape_prepare.py"), str(src), str(d), "--only", ",".join(NAMES)],
                          check=True, capture_output=True, text=True).stdout
     n2m = subprocess.run([PY, str(N2M_REPO / "src/python/crf/ropebwt_npy_to_matrix.py"), "--anchor-dist-npy", "--emit-read-counts",
@@ -44,11 +48,14 @@ def main():
     todo = [(Path(r.src), prep / r.kind / "all61" / r["name"]) for _, r in S.iterrows()]
     if a.broad == "all61":
         with ThreadPoolExecutor(a.jobs) as ex:
-            list(ex.map(lambda j: prep_all61(*j), [j for j in todo if not (j[1] / "windowed.npy").exists()]))
+            list(ex.map(lambda j: prep_all61(*j), [j for j in todo if not (j[1] / "windowed.npy").exists()
+                                                  and not (j[1] / "prepare.err").exists()]))
     dirs = []
     for _, r in S.iterrows():
         for mode in ("parents4", a.broad):
             p = (prep / r.kind / "all61" / r["name"]) if mode == "all61" else (B2 / r.kind / mode / r["name"])
+            if not (p / "windowed.npy").exists():
+                continue            # input preparation failed (also for the maize run): no calls, skipped by the analysis
             d = out / r.kind / mode / r["name"]; d.mkdir(parents=True, exist_ok=True)
             for f in INPUTS:
                 if not (d / f).exists():
