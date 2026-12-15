@@ -1503,6 +1503,23 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
                     model(feats[s:s + batch_size].to(device), ext_emb=ext_emb[s:s + batch_size].to(device), count=cb)
                     xs.append(model._heads["xo_lam"].float().cpu())
             model._knock["xo"] = float(torch.cat(xs).mean())
+        elif ko.startswith("xofix="):
+            # one fixed window crossover estimate for every window of every sample (sample-independent)
+            model._knock["xo"] = float(ko.split("=", 1)[1])
+        elif ko == "headstats":
+            # diagnostics only, changes no call: print the sample's mean head outputs
+            st = {"xo_lam": [], "ood": [], "gate": []}
+            with torch.no_grad():
+                for s in range(0, N, batch_size):
+                    cb = count[s:s + batch_size].to(device) if count is not None else None
+                    model(feats[s:s + batch_size].to(device), ext_emb=ext_emb[s:s + batch_size].to(device), count=cb)
+                    hd = model._heads
+                    st["xo_lam"].append(hd["xo_lam"].float().cpu())
+                    if "ood_logit" in hd:
+                        st["ood"].append(torch.sigmoid(hd["ood_logit"].float()).mean(1).cpu())
+                    st["gate"].append(torch.sigmoid(hd["gate_logit"].float()).mean(1).cpu())
+            print("  headstats: " + " ".join(f"{k}_mean={float(torch.cat(v).mean()):.4f} {k}_median={float(torch.cat(v).median()):.4f}"
+                                             for k, v in st.items() if v), flush=True)
         else:
             raise ValueError(f"unknown knockout {ko!r}")
 
@@ -1981,6 +1998,9 @@ def parse_args():
     p.add_argument("--freeze-emission", action="store_true",
                    help="--supervised-heads stage2: do not fit the read log-likelihood table; keep the "
                         "warm-start checkpoint's values and fit only the switch / prior / dosage / ood weights")
+    p.add_argument("--fix-xo-scale", type=float, default=None,
+                   help="--supervised-heads stage2: set the window crossover scale to this value and freeze it "
+                        "(the other CRF scalars are fitted around it). Off (default): fitted from the warm-start value")
     p.add_argument("--del-rho-fit", type=float, default=None,
                    help="--supervised-heads: presence-aware pair emission with a fitted read-yield ratio "
                         "rho for haplotypes whose founder is deleted at the locus (this is its initial "
@@ -2139,6 +2159,17 @@ def main():
         if hasattr(model, "aff_ood_s"):
             model.aff_ood_s.requires_grad_(False)
         print("--no-founder-prior: aff_w frozen at 0", flush=True)
+
+    if args.fix_xo_scale is not None:
+        if args.supervised_heads != "stage2":
+            raise SystemExit("--fix-xo-scale needs --supervised-heads stage2")
+        if args.fix_xo_scale <= 0:
+            raise SystemExit("--fix-xo-scale must be > 0")
+        # constrained switching: real progeny over-switch at the freely fitted scale (grape-v1 6.76)
+        with torch.no_grad():
+            model.log_xo_scale.fill_(math.log(args.fix_xo_scale))
+        model.log_xo_scale.requires_grad_(False)
+        print(f"--fix-xo-scale: crossover scale frozen at {args.fix_xo_scale}", flush=True)
 
     # Checkpoint/stop on val/pair_acc (max), matching train_diploid.py: the CRF
     # partition NLL can spike on long-block data even as Viterbi accuracy stays
