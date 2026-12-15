@@ -33,7 +33,7 @@ TID = None
 
 def unpack(ind, out, matrix):
     ind = Path(ind); d = out / ind.name
-    if not (d / "map" / "reads.npy").exists():
+    if not (d / "map" / "true_labels.npy").exists():
         (d / "map").mkdir(parents=True, exist_ok=True); (d / "sim").mkdir(parents=True, exist_ok=True)
         z = np.load(ind / matrix)
         raw = np.concatenate([z["counts"].astype(np.int32), z["tern"].astype(np.int32), z["dist"].astype(np.int32),
@@ -41,6 +41,8 @@ def unpack(ind, out, matrix):
         np.save(d / "map" / "reads.npy", raw)
         np.save(d / "map" / "marker.npy", z["marker"].astype(np.int64))
         np.save(d / "map" / "ood.npy", z["ood"] if "ood" in z.files else np.zeros(len(raw), np.int8))
+        tl = np.load(ind / "matrix.npz")["labels"][z["orig_row"]] if "orig_row" in z.files else z["labels"]
+        np.save(d / "map" / "true_labels.npy", tl.astype(np.int64))      # unhidden truth (hidden founder itself)
         pd.DataFrame({"row": np.arange(len(raw)), "contig": z["contigs"][z["contig"]], "bin": z["bin"]}) \
             .to_csv(d / "map" / "reads.npy.bins.tsv", sep="\t", index=False)
         pd.DataFrame({"gameteIndex": range(K), "sampleName": NAMES}).to_csv(d / "map" / "reads.npy.gametes.tsv", sep="\t", index=False)
@@ -77,8 +79,8 @@ def score(map_dir, d, mode):
     pa = np.array([gi.get(x, -1) for x in c.parent1]); pb = np.array([gi.get(x, -1) for x in c.parent2])
     mk = marker[r]
     def same(f, t):                       # identical template at the row's marker (or the same founder)
-        ok = f == t
-        v = (f >= 0) & (mk >= 0)
+        ok = (f == t) & (t >= 0)
+        v = (f >= 0) & (mk >= 0) & (t >= 0)
         ok[v] |= TID[mk[v], f[v], t[v]] >= 1.0
         return ok
     hs = np.maximum((pa == ta).astype(int) + (pb == tb), (pa == tb).astype(int) + (pb == ta))
@@ -95,13 +97,18 @@ def score(map_dir, d, mode):
     rep = float((dd.ex.to_numpy() == uu.ex.reindex(dd.src_row).to_numpy()).mean()) if len(dd) else np.nan
     sj = json.load(open(map_dir.parent / "sim" / "sim.json"))
     o = ood[r] > 0
+    tl = np.load(map_dir / "true_labels.npy")[r] if (map_dir / "true_labels.npy").exists() else None
+    if tl is not None:                    # identical template to the TRUE (possibly hidden) founder: relabel-independent
+        hu = np.maximum(same(pa, tl[:, 0]).astype(int) + same(pb, tl[:, 1]), same(pa, tl[:, 1]).astype(int) + same(pb, tl[:, 0]))
     route = open(d / "decode_summary.txt").readline().strip()
     return dict(mode=mode, sample=map_dir.parent.name, cross=sj["cross"], rows=len(c), hap_acc=100 * hs.mean() / 2, pair_exact=100 * (hs == 2).mean(),
                 hap_ibd=100 * hi.mean() / 2, pair_ibd=100 * (hi == 2).mean(), acc_hap=100 * ha.mean() / 2,
                 sw_called=sw(pa, pb) / nchr / 2, sw_true=sw(ta, tb) / nchr / 2, true_xo_sim=sj["crossovers"], repeat_exact=100 * rep,
                 ood_rows=int(o.sum()), hap_acc_ood=100 * hs[o].mean() / 2 if o.any() else np.nan,
                 hap_ibd_ood=100 * hi[o].mean() / 2 if o.any() else np.nan,
-                hap_acc_vis=100 * hs[~o].mean() / 2, uncalled=int((pa < 0).sum() + (pb < 0).sum()), route=route)
+                hap_acc_vis=100 * hs[~o].mean() / 2 if (~o).any() else np.nan,
+                hap_ibd_truefounder=100 * hu.mean() / 2 if tl is not None else np.nan,
+                hap_ibd_truefounder_ood=100 * hu[o].mean() / 2 if tl is not None and o.any() else np.nan, uncalled=int((pa < 0).sum() + (pb < 0).sum()), route=route)
 
 
 def main():
@@ -115,6 +122,8 @@ def main():
     ap.add_argument("--prep", default=None, help="shared dir of prepared (model-independent) inputs, default OUT")
     ap.add_argument("--jobs", type=int, default=12, help="parallel input preparations (CPU)")
     ap.add_argument("--prep-only", action="store_true")
+    ap.add_argument("--scores-name", default="scores.tsv", help="e.g. scores_smooth.tsv to rescore existing calls "
+                    "against another truth (--matrix matrix_heldout_s.npz with its own --unpacked dir)")
     a = ap.parse_args()
     out = Path(a.out); modes = a.modes.split(","); out.mkdir(parents=True, exist_ok=True)
     TID = np.load(GRAPE / "training_full/template_identity.npy").astype(np.float32)
@@ -141,8 +150,9 @@ def main():
     if todo:
         subprocess.run([PY, str(SCRIPTS / "grape_decode.py"), a.repo, a.ckpt] + todo, check=True, env=env)
     res = pd.DataFrame([score(mp, d, mode) for mp, d, mode in dirs])
-    res.to_csv(out / "scores.tsv", sep="\t", index=False, float_format="%.3f")
-    cols = ["hap_acc", "pair_exact", "hap_ibd", "pair_ibd", "acc_hap", "sw_called", "sw_true", "repeat_exact", "hap_acc_ood", "hap_ibd_ood"]
+    res.to_csv(out / a.scores_name, sep="\t", index=False, float_format="%.3f")
+    cols = ["hap_acc", "pair_exact", "hap_ibd", "pair_ibd", "acc_hap", "sw_called", "sw_true", "repeat_exact", "hap_acc_ood", "hap_ibd_ood",
+            "hap_ibd_truefounder", "hap_ibd_truefounder_ood"]
     pd.set_option("display.width", 250)
     print(res.groupby("mode")[cols].mean().round(2).T.to_string())
     print(res.groupby(["mode", "cross"])[["hap_acc", "hap_ibd", "pair_exact"]].mean().round(2).to_string())

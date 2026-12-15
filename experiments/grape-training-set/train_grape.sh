@@ -20,10 +20,16 @@ BASE="--data $DATA --workdir $G --num-parents 61 --windows-per-individual 24 --l
  --het-prior off --gate-target support --aff-source reads --emission likelihood --no-distance --extra-heads --no-null
  --row-mask ${DATA%.npy}.orig.npy --num-workers 6"
 cd $WT
+# SEED=n: pl.seed_everything(n) before training (which windows stage 2 sees); default: unseeded shuffle
+TRAIN="src/python/crf/train_diploid_indel.py"
+if [ -n "${SEED:-}" ]; then
+  printf 'import sys, runpy, pytorch_lightning as pl\npl.seed_everything(%s)\nsys.argv[0] = "%s"\nrunpy.run_path("%s", run_name="__main__")\n' $SEED $TRAIN $TRAIN > $G/logs/seed_wrap_$name.py
+  TRAIN=$G/logs/seed_wrap_$name.py
+fi
 if [ $stage = stage1 ]; then
-  exec $E/bin/python src/python/crf/train_diploid_indel.py $BASE --run-name $name --supervised-heads stage1 --batch-size 64 \
+  exec $E/bin/python $TRAIN $BASE --run-name $name --supervised-heads stage1 --batch-size 64 \
     --max-epochs 15 --patience 3 --warmup-steps 500 --warm-start-ckpt $warm "$@"
 else
-  exec $E/bin/python src/python/crf/train_diploid_indel.py $BASE --run-name $name --supervised-heads stage2 --batch-size 4 \
+  exec $E/bin/python $TRAIN $BASE --run-name $name --supervised-heads stage2 --batch-size 4 \
     --max-epochs 1 --limit-train-batches 0.05 --warmup-steps 100 --lr 1e-2 --warm-start-ckpt $warm "$@"
 fi

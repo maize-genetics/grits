@@ -102,6 +102,8 @@ def mfile(d):
     d = Path(d)
     if VARIANT == "heldout30" and (d / "matrix_heldout.npz").exists():
         return d / "matrix_heldout.npz"
+    if VARIANT == "heldout30s" and (d / "matrix_heldout_s.npz").exists():     # relabel_smooth.py
+        return d / "matrix_heldout_s.npz"
     return d / "matrix.npz"
 
 
@@ -179,7 +181,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--inds", required=True); ap.add_argument("--split", required=True)
     ap.add_argument("--out", required=True); ap.add_argument("--workers", type=int, default=16)
-    ap.add_argument("--variant", default=None, choices=[None, "heldout30"])
+    ap.add_argument("--variant", default=None, choices=[None, "heldout30", "heldout30s"])
     ap.add_argument("--prefix", default="grape_rhampseq", help="file prefix; names are <prefix>_<inpanel|heldout30>_<split>.*")
     ap.add_argument("--data-type", default="rhampseq")
     a = ap.parse_args()
