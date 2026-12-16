@@ -1225,31 +1225,33 @@ def hap_switch_nsw(nsw, one=1.0, two=1.0):
                        torch.where(nsw == 2, torch.full_like(nsw, 2.0 * two), nsw))
 
 
-def hap_switch_for_sample(hs, row_bin=None):
+def hap_switch_for_sample(hs, row_bin=None, dens=None):
     """(one, two, heldout_only) for a sample from a hap_switch spec: dict(one=, two=, heldout_only=), or
     dict(levels=[(max_rows_per_mb, one, two[, heldout_only]), ...]) picking the first level whose density
-    bound covers the sample (depth-dependent; needs row_bin); no level -> unchanged."""
+    bound covers the sample (depth-dependent; needs row_bin, or dens = rows/Mb to use instead); no level ->
+    unchanged."""
     if "levels" not in hs:
         return float(hs.get("one", 1.0)), float(hs.get("two", 1.0)), bool(hs.get("heldout_only", False))
-    if row_bin is None:
+    if row_bin is None and dens is None:
         raise ValueError("hap_switch levels need row_bin (row density)")
-    dens = rows_per_mb(row_bin)
+    dens = rows_per_mb(row_bin) if dens is None else dens
     for lv in hs["levels"]:
         if dens <= lv[0]:
             return float(lv[1]), float(lv[2]), bool(lv[3]) if len(lv) > 3 else False
     return 1.0, 1.0, False
 
 
-def peel_for_sample(pl, row_bin=None):
+def peel_for_sample(pl, row_bin=None, dens=None):
     """(beta, gamma, iters, heldout_only) for a sample from a peel spec: dict(beta=, gamma=, iters=,
     heldout_only=), or dict(levels=[(max_rows_per_mb, beta, gamma, iters[, heldout_only]), ...]) picking the
-    first level whose density bound covers the sample (needs row_bin); no level -> None (off)."""
+    first level whose density bound covers the sample (needs row_bin, or dens = rows/Mb to use instead); no
+    level -> None (off)."""
     if "levels" not in pl:
         return (float(pl.get("beta", 1.0)), float(pl.get("gamma", 1.0)), int(pl.get("iters", 1)),
                 bool(pl.get("heldout_only", False)))
-    if row_bin is None:
+    if row_bin is None and dens is None:
         raise ValueError("peel levels need row_bin (row density)")
-    dens = rows_per_mb(row_bin)
+    dens = rows_per_mb(row_bin) if dens is None else dens
     for lv in pl["levels"]:
         if dens <= lv[0]:
             return float(lv[1]), float(lv[2]), int(lv[3]), bool(lv[4]) if len(lv) > 4 else False
@@ -1322,6 +1324,30 @@ def peel_decode(model, emis_p, c, tern, pass1, beta, gamma, iters=1):
         path, free = peel_redecode(model, emis_p, c, match, fixed, beta, gamma)
         fixed = free
     return path
+
+
+def row_gaps_bp(row_bin, N, T):
+    """[N,T] float32 bp gap between each row and the previous row of its window (|pos_t - pos_t-1|, row_bin =
+    pos + contig << 40; mirror-padded windows run backwards, hence abs). Row 0 has no previous row in the
+    window: it gets row 1's gap (the same convention as the per-row switch cost, whose c[:,0] copies c[:,1])."""
+    pos = (np.asarray(row_bin).reshape(N, T) & ((1 << 40) - 1)).astype(np.float64)
+    gap = np.zeros((N, T), np.float32)
+    if T > 1:
+        gap[:, 1:] = np.abs(np.diff(pos, axis=1))
+        gap[:, 0] = gap[:, 1]
+    return gap
+
+
+def gap_scaled_cost(c, c_offset, gscale):
+    """xo_gap= option: rescale the heads-mode per-row switch cost c (= -logit p + c_offset, p = the model's
+    switch probability for the transition into the row) to a genomic-distance hazard. h = -log(1 - p) is the
+    model's hazard per transition; the new switch probability is 1 - exp(-h * gscale), gscale = gap_bp /
+    xo_gap, so a transition spanning exactly xo_gap bp keeps its cost and the expected switches per bp no
+    longer depend on how many rows the reads put in a bp. Same clamps as _heads_crf."""
+    p = torch.sigmoid(c_offset - c.float())
+    h = -torch.log1p(-p)
+    pn = (-torch.expm1(-h * gscale)).clamp(1e-12, 1 - 1e-4)
+    return (-torch.log(pn) + torch.log1p(-pn) + c_offset).to(c.dtype)
 
 
 def infer_real_founder_pairs(model, data, num_parents, *args, preset=None, del_rho=None, del_win=0,
@@ -1397,7 +1423,8 @@ def _infer_with_depth_knobs(model, data, num_parents, *args, depth_knobs=None, r
 def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=256,
                               homo_scale=None, switch_scale=None, route=False,
                               row_bin=None, decode="viterbi", aff_region=0, het_scale=None, het_region=5,
-                              knockout=None, own=None, hap_switch=None, peel=None, posterior=None):
+                              knockout=None, own=None, hap_switch=None, peel=None, posterior=None,
+                              xo_gap=None):
     """THE single real-data inference recipe for GRITSCRFDiploidIndel --
     every eval script (real-data unit tests, depth sweeps, per-checkpoint
     comparisons) should call this instead of re-deriving the ext_emb /
@@ -1442,7 +1469,14 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
     Returns (pred_lo, pred_hi): [N,T] int arrays, the low/high founder
     index of the predicted pair at every real site.
     posterior (None = off, calls unchanged): a dict that receives, per window, the exact forward-backward of
-    the pass-1 (pre-peel) pair lattice (_record_posterior; supervised-heads models, per-window viterbi only)."""
+    the pass-1 (pre-peel) pair lattice (_record_posterior; supervised-heads models, per-window viterbi only).
+    xo_gap (None = off, calls unchanged; supervised-heads models, needs row_bin): a bp distance. Each row's
+    switch cost becomes distance-aware (gap_scaled_cost): a transition over gap bp gets switch probability
+    1 - exp(-h * gap / xo_gap), h = the model's own per-transition hazard, so the switch cost per bp is the
+    same at any row density (calibrate xo_gap = the mean row gap of a reference depth of the same sample).
+    The changed cost is used everywhere c is: pass 1, the peel re-decode, posterior=, and decode="wholechrom"
+    (whose window-first-row transition uses row 1's gap). The density-dependent hap_switch / peel preset
+    levels are then chosen at the calibration density 1e6 / xo_gap rows/Mb, not the sample's own density."""
     K = num_parents
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     N, T, W = data.shape
@@ -1468,10 +1502,18 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
         homo_scale = r["homo_scale"] if homo_scale is None else homo_scale
         switch_scale = r["switch_scale"] if switch_scale is None else switch_scale
     model._nsw_dec = None
+    gap_all, lvl_dens = None, None
+    if xo_gap is not None:
+        if row_bin is None or getattr(model, "supervised_heads", "off") == "off":
+            raise ValueError("xo_gap needs a supervised-heads model and row_bin")
+        gap_all = torch.tensor(row_gaps_bp(row_bin, N, T) / float(xo_gap))
+        lvl_dens = 1e6 / float(xo_gap)
+        print(f"  xo_gap: switch cost per {float(xo_gap):.0f} bp (sample {rows_per_mb(row_bin):.0f} rows/Mb, "
+              f"levels at {lvl_dens:.0f} rows/Mb)", flush=True)
     if hap_switch is not None:
         if not route:
             raise ValueError("hap_switch needs route=True (it applies to router-hybrid samples only)")
-        one, two, heldout_only = hap_switch_for_sample(hap_switch, row_bin)
+        one, two, heldout_only = hap_switch_for_sample(hap_switch, row_bin, dens=lvl_dens)
         if r["hybrid"] and not (heldout_only and r["in_panel"]):
             nsw = hap_switch_nsw(model.nsw_pair, one, two)
             model._nsw_dec = None if nsw is model.nsw_pair else nsw
@@ -1484,7 +1526,7 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
             raise ValueError("peel needs route=True (it applies to router-hybrid samples only)")
         if decode != "viterbi" or getattr(model, "supervised_heads", "off") == "off":
             raise ValueError("peel needs a supervised-heads model and decode='viterbi'")
-        pc = peel_for_sample(peel, row_bin)
+        pc = peel_for_sample(peel, row_bin, dens=lvl_dens)
         if pc is not None and r["hybrid"] and not (pc[3] and r["in_panel"]):
             peel_cfg = pc
             print(f"  peel: hybrid -> beta={pc[0]} gamma={pc[1]} iters={pc[2]}", flush=True)
@@ -1602,6 +1644,8 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
                   None if aff_pred is None else aff_pred.unsqueeze(0).expand(xb.shape[0], -1))
             hp = None if het_win is None else het_win[s:s + batch_size].to(device)
             emis_p, _g, c = model(xb, ext_emb=eb, homo_scale=hs, count=cb, aff_pred=ab, het_pred=hp)
+            if gap_all is not None:
+                c = gap_scaled_cost(c, model.c_offset.float(), gap_all[s:s + batch_size].to(device))
             if wholechrom:
                 wc_E.append(emis_p.float().cpu()); wc_C.append(c.float().cpu())
                 wc_V.append(model._trans_vec.float().cpu()); wc_I.append(model._init_prior.float().cpu())
