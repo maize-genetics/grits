@@ -36,8 +36,8 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Option | Yours | Ours | Program default |
 |---|---|---|---|
-| binary | `/workdir/ssv42/ropebwt3-phg/ropebwt3`, version 3.10-r281 | ropebwt3-phg `ca21f5f`, version 3.10-r281 | |
-| index / lift | `Vitis_PHG_v3/Vitis_subset_index/pan.fmd`, `pan.k50_s200.lift` | our copy of the same folder (supplied by you) | |
+| binary | your ropebwt3-phg build, version 3.10-r281 | ropebwt3-phg `ca21f5f`, version 3.10-r281 | |
+| index / lift | your `Vitis_subset_index/pan.fmd`, `pan.k50_s200.lift` | our copy of the same folder (supplied by you) | |
 | `-t` | 16 | 8 | 4 (no effect on output) |
 | `-M -l 19 --ref-prefix=PN40024-T2T_ --max-occ=-1 --bin-size=256 --anchor-dist-npy --anchor-dist-thresh=2000 --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1 --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1 --filter-stats --err-stats` | same | same | see section 3 |
 | outputs | `--npy`, `--ps4g`, stdout | same | |
