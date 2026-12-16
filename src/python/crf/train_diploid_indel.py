@@ -431,6 +431,63 @@ def crf_viterbi_prior(emis, c, nsw, stay_bonus, trans_prior, init_prior, seg=Non
     return path
 
 
+@torch.no_grad()
+def crf_forward_backward_prior(emis, c, nsw, stay_bonus, trans_prior, init_prior, seg=None):
+    """Exact forward-backward (sum-product twin of crf_viterbi_prior) over the SAME pair lattice: row emission
+    emis [B,T,P], transition into row t = -c[:,t]*nsw + stay_bonus (stays) + trans_prior [B,P,P] (+ the
+    per-segment prior seg[:,t] on a state change), initial prior init_prior [B,P] (+ seg[:,0]).
+    Returns (log_alpha [B,T,P], log_beta [B,T,P], log_z [B]), float32; the posterior marginal of pair state p at
+    row t is exp(log_alpha + log_beta - log_z)."""
+    emis = emis.float(); c = c.float(); nsw = nsw.float()
+    sb = stay_bonus.float(); tp = trans_prior.float()
+    B, T, P = emis.shape
+    la = torch.empty(B, T, P, device=emis.device)
+    lb = torch.zeros(B, T, P, device=emis.device)
+    la[:, 0] = emis[:, 0] + init_prior.float() + (seg[:, 0].float() if seg is not None else 0.0)
+    for t in range(1, T):
+        tr = _prior_trans(c[:, t], nsw, sb, tp, None if seg is None else seg[:, t].float())
+        la[:, t] = emis[:, t] + torch.logsumexp(la[:, t - 1].unsqueeze(2) + tr, dim=1)
+    for t in range(T - 2, -1, -1):
+        tr = _prior_trans(c[:, t + 1], nsw, sb, tp, None if seg is None else seg[:, t + 1].float())
+        lb[:, t] = torch.logsumexp(tr + (emis[:, t + 1] + lb[:, t + 1]).unsqueeze(1), dim=2)
+    return la, lb, torch.logsumexp(la[:, T - 1], dim=1)
+
+
+@torch.no_grad()
+def crf_interval_log_prob(emis, c, nsw, stay_bonus, trans_prior, log_alpha, log_beta, log_z, s, e, allowed,
+                          seg=None):
+    """log P(the pair state is in `allowed` at EVERY row s..e) under the forward-backward posterior of ONE
+    window (crf_forward_backward_prior's lattice). emis [T,P], c [T], trans_prior [P,P], log_alpha/log_beta
+    [T,P], log_z scalar, seg [T,P] or None; allowed [M,P] bool = M state sets scored at once. Returns [M].
+    s == e gives the marginal mass of the set at that row."""
+    emis = emis.float(); nsw = nsw.float(); sb = stay_bonus.float(); tp = trans_prior.float()
+    ninf = torch.tensor(float("-inf"), device=emis.device)
+    a = torch.where(allowed, log_alpha[s].unsqueeze(0), ninf)                         # [M,P]
+    for t in range(s + 1, e + 1):
+        tr = _prior_trans(c[t].float().view(1), nsw, sb, tp.unsqueeze(0),
+                          None if seg is None else seg[t].float().unsqueeze(0))[0]      # [P,P]
+        a = torch.where(allowed, emis[t].unsqueeze(0) + torch.logsumexp(a.unsqueeze(2) + tr.unsqueeze(0), dim=1),
+                        ninf)
+    return torch.logsumexp(a + log_beta[e].unsqueeze(0), dim=1) - log_z
+
+
+def _record_posterior(model, store, emis_p, c, pass1):
+    """posterior= option of _infer_real_founder_pairs: forward-backward over the pass-1 (pre-peel) lattice of one
+    window batch, appended to store["windows"] on the CPU (one dict per window). Changes no call."""
+    nsw = model.decode_nsw()
+    la, lb, lz = crf_forward_backward_prior(emis_p, c, nsw, model.stay_bonus, model._trans_prior,
+                                            model._init_prior, model._seg_prior)
+    store.setdefault("nsw", nsw.float().cpu()); store.setdefault("stay_bonus", model.stay_bonus.float().cpu())
+    store.setdefault("newf1", model.newf1.cpu()); store.setdefault("newf2", model.newf2.cpu())
+    store.setdefault("pi", model.pi.cpu()); store.setdefault("pj", model.pj.cpu())
+    seg = model._seg_prior
+    for b in range(emis_p.shape[0]):
+        store.setdefault("windows", []).append(dict(
+            emis=emis_p[b].float().cpu(), c=c[b].float().cpu(), trans_vec=model._trans_vec[b].float().cpu(),
+            log_alpha=la[b].cpu(), log_beta=lb[b].cpu(), log_z=lz[b].cpu(), pass1=pass1[b].cpu(),
+            seg=None if seg is None else seg[b].float().cpu()))
+
+
 class GRITSCRFDiploidIndel(pl.LightningModule):
     """Mirrors GRITSCRFDiploid's structure exactly — same loss, same CRF
     kernels (imported from crf_kernels.py), same training-loop glue.
@@ -1340,7 +1397,7 @@ def _infer_with_depth_knobs(model, data, num_parents, *args, depth_knobs=None, r
 def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=256,
                               homo_scale=None, switch_scale=None, route=False,
                               row_bin=None, decode="viterbi", aff_region=0, het_scale=None, het_region=5,
-                              knockout=None, own=None, hap_switch=None, peel=None):
+                              knockout=None, own=None, hap_switch=None, peel=None, posterior=None):
     """THE single real-data inference recipe for GRITSCRFDiploidIndel --
     every eval script (real-data unit tests, depth sweeps, per-checkpoint
     comparisons) should call this instead of re-deriving the ext_emb /
@@ -1383,7 +1440,9 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
     does not own are left out of the chromosome path (their returned calls are meaningless).
 
     Returns (pred_lo, pred_hi): [N,T] int arrays, the low/high founder
-    index of the predicted pair at every real site."""
+    index of the predicted pair at every real site.
+    posterior (None = off, calls unchanged): a dict that receives, per window, the exact forward-backward of
+    the pass-1 (pre-peel) pair lattice (_record_posterior; supervised-heads models, per-window viterbi only)."""
     K = num_parents
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     N, T, W = data.shape
@@ -1524,6 +1583,8 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
             raise ValueError(f"unknown knockout {ko!r}")
 
     wholechrom = decode == "wholechrom"
+    if posterior is not None and (wholechrom or aff_pred is None):
+        raise ValueError("posterior needs a supervised-heads model and per-window decode")
     if wholechrom:
         if aff_pred is None or row_bin is None:
             raise ValueError('decode="wholechrom" needs a supervised-heads model and row_bin')
@@ -1547,6 +1608,8 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
                 continue
             if aff_pred is not None:        # heads model: its own calibrated switch cost
                 pred = model.crf_decode(emis_p, c)
+                if posterior is not None:
+                    _record_posterior(model, posterior, emis_p, c, pred)
                 if peel_cfg is not None:
                     pred = peel_decode(model, emis_p, c, xb[..., 0], pred, *peel_cfg[:3])
             else:
