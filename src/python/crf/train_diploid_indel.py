@@ -2024,51 +2024,104 @@ _PF_ROW_KEYS = ("ll", "lw", "log_g", "log_1mg")
 _GRAPH_DEFAULT = True           # hap_decode_wholechrom on CUDA: CUDA-graph the row loops (tests switch it off)
 
 
-def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel_cfg=None, own=None, graph=None):
-    """decode="wholechrom" with the factorised pair decode (hap_decode mode "factor"): each contig's owned rows
-    laid end to end (as _viterbi_wholechrom, including its first row = row 0 of the contig's first window) and
-    decoded as one sequence by hap_decode_batch -- homozygous Viterbi (non-hybrid), else the exact factorised
-    pair Viterbi, then the peel passes over slices on the whole-chromosome lattice. Contigs run as one padded
-    batch (valid mask). Each row keeps its own window's affinity prior (per-row la / aw) and switch cost.
-    pfs: per-window pair-free states (model._pf of each batch, tensors on CPU, concatenated over windows: dict
-    of [N,T,...] row tensors, la [N,K], aw [N], lq / dos tuples); C [N,T]; tern [N,T,Kf]. Returns (lo, hi) [N*T]
-    founder indices (rows a window does not own are meaningless)."""
+def _wholechrom_sequences(pfs, C, contig, tern, own=None):
+    """Whole-chromosome sequences of one sample for the factorised decode: per contig its owned rows laid end to
+    end (as _viterbi_wholechrom, including its first row's input = row 0 of the contig's first window), as
+    (output rows [m] into N*T, dict of [m,...] CPU row tensors: the pair-free row terms, the row's own window
+    affinity prior la / aw, switch cost c, ternary tern). pfs: per-window pair-free states (model._pf of each
+    batch on CPU, concatenated over windows); C [N,T]; tern [N,T,Kf]."""
     N, T = C.shape
+    flat = lambda x: x.reshape(N * T, *x.shape[2:])
+    rt = {k: flat(v) for k, v in _pf_rows(pfs).items()}
+    tf = torch.as_tensor(np.asarray(tern).reshape(N * T, -1))
+    cf = C.reshape(N * T)
+    out = []
+    for sw, sp in _wholechrom_rows(contig, own, N, T):
+        r = sw * T + sp
+        si = torch.from_numpy(np.concatenate([[r[0] // T * T], r[1:]]))
+        d = {k: v[si] for k, v in rt.items()}
+        d.update(la=pfs["la"][si // T], aw=pfs["aw"][si // T], c=cf[si], tern=tf[si])
+        out.append((r, d))
+    return out
+
+
+def hap_decode_sequences(model, seqs, flags, device, hybrid=True, peel_cfg=None, graph=None):
+    """Decode whole-chromosome sequences (row dicts of _wholechrom_sequences, of any samples that share the
+    router call / peel_cfg / model._hs_scalars) as ONE padded batch by hap_decode_batch: homozygous Viterbi if
+    not hybrid, else the exact factorised pair Viterbi, then the peel passes over slices. A sequence's result
+    does not depend on the others in the batch. flags: the pair-free state's nonull / homo / Kf. Returns a list
+    of ([m] lo, [m] hi) numpy arrays."""
     if graph is None:                                       # CUDA graphs on GPU (launch-bound long row loops)
         graph = _GRAPH_DEFAULT and torch.device(device).type == "cuda"
-    rows = [sw * T + sp for sw, sp in _wholechrom_rows(contig, own, N, T)]
-    src = [np.concatenate([[r[0] // T * T], r[1:]]) for r in rows]   # as _viterbi_wholechrom: the first row's
-    L = max(len(r) for r in rows)                                    # input is row 0 of the first window
-    idx = torch.tensor(np.stack([np.concatenate([r, np.full(L - len(r), r[-1])]) for r in src]))
-    valid = torch.tensor(np.stack([np.arange(L) < len(r) for r in rows]), device=device)
-    win = idx // T
-    flat = lambda x: x.reshape(N * T, *x.shape[2:])
-    pf = {}
-    for k in _PF_ROW_KEYS:
-        pf[k] = None if pfs[k] is None else flat(pfs[k])[idx].to(device)
-    pf["lq"] = None if pfs["lq"] is None else tuple(flat(x)[idx].to(device) for x in pfs["lq"])
-    pf["dos"] = None if pfs["dos"] is None else (flat(pfs["dos"][0])[idx].to(device),
-                                                  flat(pfs["dos"][1])[idx].to(device),
-                                                  flat(pfs["dos"][2])[idx].to(device))
-    pf["la"] = pfs["la"][win].to(device)                    # [nc,L,K] each row's window prior
-    pf["aw"] = pfs["aw"][win].to(device)                    # [nc,L]
-    for k in ("nonull", "homo", "Kf"):
-        pf[k] = pfs[k]
-    tn = torch.as_tensor(np.asarray(tern).reshape(N * T, -1))[idx].to(device)
-    tn = torch.where(valid.unsqueeze(-1), tn, torch.zeros_like(tn))          # padding: no MATCH
-    cs = C.reshape(N * T)[idx].to(device)
+    L = max(len(d["c"]) for d in seqs)
+    pad = lambda x: torch.cat([x, x[-1:].expand(L - len(x), *x.shape[1:])]) if len(x) < L else x
+    st = {k: torch.stack([pad(d[k]) for d in seqs]).to(device) for k in seqs[0]}
+    valid = torch.tensor(np.stack([np.arange(L) < len(d["c"]) for d in seqs]), device=device)
+    pf = dict(ll=st["ll"], lw=st.get("lw"), log_g=st["log_g"], log_1mg=st["log_1mg"],
+              lq=(st["lq0"], st["lq1"]) if "lq0" in st else None,
+              dos=(st["dw"], st["deleted"], st["logp"]) if "dw" in st else None,
+              la=st["la"], aw=st["aw"], nonull=flags["nonull"], homo=flags["homo"], Kf=flags["Kf"])
+    tn = torch.where(valid.unsqueeze(-1), st["tern"], torch.zeros_like(st["tern"]))  # padding: no MATCH
     saved = model._pf
     model._pf = pf
     try:
-        lo, hi = hap_decode_batch(model, cs, tn, hybrid=hybrid, peel_cfg=peel_cfg, mode="factor", valid=valid,
+        lo, hi = hap_decode_batch(model, st["c"], tn, hybrid=hybrid, peel_cfg=peel_cfg, mode="factor", valid=valid,
                                   graph=graph)
     finally:
         model._pf = saved
-    lo_o = np.zeros(N * T, np.int64); hi_o = np.zeros(N * T, np.int64)
     lo, hi = lo.cpu().numpy(), hi.cpu().numpy()
-    for ci, r in enumerate(rows):
-        lo_o[r] = lo[ci, :len(r)]; hi_o[r] = hi[ci, :len(r)]
+    return [(lo[i, :len(d["c"])], hi[i, :len(d["c"])]) for i, d in enumerate(seqs)]
+
+
+def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel_cfg=None, own=None, graph=None):
+    """decode="wholechrom" with the factorised pair decode (hap_decode mode "factor"): each contig's owned rows
+    as one sequence (_wholechrom_sequences), all contigs decoded as one padded batch (hap_decode_sequences).
+    Each row keeps its own window's affinity prior (per-row la / aw) and switch cost. Returns (lo, hi) [N*T]
+    founder indices (rows a window does not own are meaningless)."""
+    N, T = C.shape
+    seqs = _wholechrom_sequences(pfs, C, contig, tern, own)
+    res = hap_decode_sequences(model, [d for _, d in seqs], pfs, device, hybrid, peel_cfg, graph)
+    lo_o = np.zeros(N * T, np.int64); hi_o = np.zeros(N * T, np.int64)
+    for (r, _), (lo, hi) in zip(seqs, res):
+        lo_o[r] = lo; hi_o[r] = hi
     return lo_o, hi_o
+
+
+def hap_decode_wholechrom_multi(model, items, device, graph=None, bp_bytes=8e9):
+    """Whole-chromosome factorised decode of SEVERAL samples together. items = the inputs that
+    infer_real_founder_pairs(..., decode="wholechrom", hap_decode=dict(mode="factor"), wholechrom_defer=list)
+    appended, one per sample. Their chromosomes are pooled into padded batches (one router call / peel setting /
+    hap_switch scaling per batch; longest first; backpointers <= bp_bytes per batch), so one row step serves
+    every sequence -- the whole-chromosome row loop is latency-bound, not work-bound, for few-chromosome samples.
+    Each sample's calls equal its own infer_real_founder_pairs(decode="wholechrom") calls. Returns a list of
+    (pred_lo, pred_hi) [N,T] arrays, one per item."""
+    seqs = []
+    for ii, it in enumerate(items):
+        key = (bool(it["hybrid"]), None if it["peel_cfg"] is None else tuple(it["peel_cfg"][:3]), it["hs"],
+               bool(it["pfs"]["homo"]), bool(it["pfs"]["nonull"]))
+        for r, d in _wholechrom_sequences(it["pfs"], it["C"], it["contig"], it["tern"], it["own"]):
+            seqs.append((key, ii, r, d))
+    outs = [(np.zeros(it["N"] * it["T"], np.int64), np.zeros(it["N"] * it["T"], np.int64)) for it in items]
+    saved = getattr(model, "_hs_scalars", None)
+    try:
+        for key in dict.fromkeys(k for k, *_ in seqs):
+            grp = sorted([x for x in seqs if x[0] == key], key=lambda x: -len(x[3]["c"]))
+            K = grp[0][3]["ll"].shape[-1]
+            P = K * (K + 1) // 2
+            i = 0
+            while i < len(grp):
+                n = max(1, int(bp_bytes // max(1, len(grp[i][3]["c"]) * P * 2)))
+                batch = grp[i:i + n]
+                i += n
+                model._hs_scalars = key[2]
+                res = hap_decode_sequences(model, [x[3] for x in batch], items[batch[0][1]]["pfs"], device,
+                                           hybrid=key[0], peel_cfg=key[1], graph=graph)
+                for (_, ii, r, _d), (lo, hi) in zip(batch, res):
+                    outs[ii][0][r] = lo
+                    outs[ii][1][r] = hi
+    finally:
+        model._hs_scalars = saved
+    return [(lo.reshape(it["N"], it["T"]), hi.reshape(it["N"], it["T"])) for (lo, hi), it in zip(outs, items)]
 
 
 def infer_real_founder_pairs(model, data, num_parents, *args, preset=None, del_rho=None, del_win=0,
@@ -2155,7 +2208,7 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
                               homo_scale=None, switch_scale=None, route=False,
                               row_bin=None, decode="viterbi", aff_region=0, het_scale=None, het_region=5,
                               knockout=None, own=None, hap_switch=None, peel=None, posterior=None,
-                              xo_gap=None, hap_decode=None, timings=None):
+                              xo_gap=None, hap_decode=None, timings=None, wholechrom_defer=None):
     """THE single real-data inference recipe for GRITSCRFDiploidIndel --
     every eval script (real-data unit tests, depth sweeps, per-checkpoint
     comparisons) should call this instead of re-deriving the ext_emb /
@@ -2207,7 +2260,10 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
     same at any row density (calibrate xo_gap = the mean row gap of a reference depth of the same sample).
     The changed cost is used everywhere c is: pass 1, the peel re-decode, posterior=, and decode="wholechrom"
     (whose window-first-row transition uses row 1's gap). The density-dependent hap_switch / peel preset
-    levels are then chosen at the calibration density 1e6 / xo_gap rows/Mb, not the sample's own density."""
+    levels are then chosen at the calibration density 1e6 / xo_gap rows/Mb, not the sample's own density.
+    wholechrom_defer (decode="wholechrom" with hap_decode mode "factor" only; None = off): a list; the sample's
+    prepared whole-chromosome inputs are appended to it and (None, None) is returned, for a pooled decode of
+    many samples by hap_decode_wholechrom_multi (the same calls, one row loop for all their chromosomes)."""
     K = num_parents
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     N, T, W = data.shape
@@ -2434,6 +2490,11 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
         pfs = {k: (cat([b[k] for b in wc_pf]) if k in ("ll", "lw", "log_g", "log_1mg", "lq", "dos", "la", "aw")
                    else wc_pf[0][k]) for k in wc_pf[0]}
         del wc_pf
+        if wholechrom_defer is not None:      # decode later, pooled with other samples (hap_decode_wholechrom_multi)
+            wholechrom_defer.append(dict(pfs=pfs, C=torch.cat(wc_C), contig=contig, tern=tern, own=own, N=N, T=T,
+                                         hybrid=(r["hybrid"] if route else True), peel_cfg=peel_cfg,
+                                         hs=getattr(model, "_hs_scalars", None)))
+            return None, None
         lo, hi = hap_decode_wholechrom(model, pfs, torch.cat(wc_C), contig, device, tern,
                                        hybrid=(r["hybrid"] if route else True), peel_cfg=peel_cfg, own=own)
         return lo.reshape(N, T), hi.reshape(N, T)

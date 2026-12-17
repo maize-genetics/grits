@@ -97,9 +97,12 @@ def main():
     ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--save-calls", action="store_true", help="also write <arm>/<sample>.calls.npz (lo, hi, use)")
     ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
+    ap.add_argument("--pool", type=int, default=1, help="with --hapfactor: decode the whole-chromosome arms of this "
+                    "many individuals together (hap_decode_wholechrom_multi; same calls); seconds = block time / n")
     a = ap.parse_args()
     sys.path.insert(0, a.repo); sys.path.insert(0, str(Path(a.repo) / "src"))
-    from python.crf.train_diploid_indel import GRITSCRFDiploidIndel, infer_real_founder_pairs, INFERENCE_PRESETS
+    from python.crf.train_diploid_indel import (GRITSCRFDiploidIndel, infer_real_founder_pairs, INFERENCE_PRESETS,
+                                                hap_decode_wholechrom_multi)
     from python.crf import ropebwt_npy_to_matrix as n2m
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = GRITSCRFDiploidIndel.load_from_checkpoint(a.ckpt, map_location=dev, strict=False).eval().to(dev)
@@ -107,52 +110,91 @@ def main():
     for arm in arms:
         (out / arm).mkdir(parents=True, exist_ok=True)
     rows = {arm: [] for arm in arms}
-    for d in map(Path, a.inds):
-        st = json.load(open(d / "stats.json"))
-        zc = np.load(d / "chroms.npz")
-        blocks, meta, raw, b = windows_from_chroms(zc)
-        if not blocks:
-            continue
-        X = encode(n2m, np.concatenate([raw[bl] for bl in blocks]).astype(np.int32))
-        div = np.stack([zc["div"][bl] for bl in blocks])
-        contig = np.stack([np.repeat(m[0], W) for m in meta])
-        use = np.stack([m[2] for m in meta])
-        cid = {c: i for i, c in enumerate(pd.unique([m[0] for m in meta]))}
-        row_bin = np.stack([b[bl] for bl in blocks]).astype(np.int64) * BIN + \
-                  (np.array([cid[m[0]] for m in meta])[:, None] << 40)
-        for arm in arms:
-            kw = dict(device=dev, batch_size=a.batch, route=True, row_bin=row_bin, knockout="homoroute")
-            pr = dict(INFERENCE_PRESETS["placedfix_hetdel_hs_peel"])
-            if arm in ("win", "wc"):
-                pr.pop("peel")
-            if arm in ("wc", "wcpeel"):
-                kw.update(decode="wholechrom", own=use)
-            kw.update(pr)
-            if a.hapfactor:
-                kw["hap_decode"] = dict(mode="factor")
-            if dev == "cuda":
-                torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
-            t0 = time.time()
-            log = io.StringIO()
-            with contextlib.redirect_stdout(log):
-                lo, hi = infer_real_founder_pairs(model, X, K, **kw)
-            if dev == "cuda":
-                torch.cuda.synchronize()
-            sec = time.time() - t0
-            peak = torch.cuda.max_memory_allocated() / 2**20 if dev == "cuda" else 0
-            (out / arm / f"{st['sample']}.decode.log").write_text(log.getvalue())
-            if a.save_calls:
-                np.savez_compressed(out / arm / f"{st['sample']}.calls.npz", lo=lo, hi=hi, use=use)
-            hyb = "hybrid=True" in log.getvalue()
-            peel_on = "peel: hybrid ->" in log.getvalue()
-            r = dict(sample=st["sample"], depth=st["depth"], cross=st["cross"], diverged=st["diverged"],
-                     n_crossovers=st["n_crossovers"], arm=arm, router_hybrid=hyb, peel_applied=peel_on,
-                     windows=len(X), seconds=round(sec, 2), peak_alloc_MB=round(peak),
-                     **score(X, lo, hi, div, contig, use))
-            rows[arm].append(r)
-            print(json.dumps(r), flush=True)
-            pd.DataFrame(rows[arm]).to_csv(out / arm / "scores.tsv", sep="\t", index=False)
+    done = {arm: set() for arm in arms}
+    for arm in arms:                                    # resume: keep finished individuals
+        f = out / arm / "scores.tsv"
+        if f.exists():
+            x = pd.read_csv(f, sep="\t", keep_default_na=False)
+            rows[arm] = x.to_dict("records"); done[arm] = set(x["sample"])
+    pooled = [x for x in arms if x in ("wc", "wcpeel") and a.hapfactor and a.pool > 1]
 
+    def kwargs(arm, row_bin, use):
+        kw = dict(device=dev, batch_size=a.batch, route=True, row_bin=row_bin, knockout="homoroute")
+        pr = dict(INFERENCE_PRESETS["placedfix_hetdel_hs_peel"])
+        if arm in ("win", "wc"):
+            pr.pop("peel")
+        if arm in ("wc", "wcpeel"):
+            kw.update(decode="wholechrom", own=use)
+        kw.update(pr)
+        if a.hapfactor:
+            kw["hap_decode"] = dict(mode="factor")
+        return kw
+
+    def record(arm, ind, lo, hi, sec, peak, log, pool_n=1):
+        st, X, div, contig, use = ind
+        (out / arm / f"{st['sample']}.decode.log").write_text(log)
+        if a.save_calls:
+            np.savez_compressed(out / arm / f"{st['sample']}.calls.npz", lo=lo, hi=hi, use=use)
+        r = dict(sample=st["sample"], depth=st["depth"], cross=st["cross"], diverged=st["diverged"],
+                 n_crossovers=st["n_crossovers"], arm=arm, router_hybrid="hybrid=True" in log,
+                 peel_applied="peel: hybrid ->" in log, windows=len(X), seconds=round(sec, 2),
+                 peak_alloc_MB=round(peak), pooled_with=pool_n, **score(X, lo, hi, div, contig, use))
+        rows[arm].append(r)
+        print(json.dumps(r), flush=True)
+        pd.DataFrame(rows[arm]).to_csv(out / arm / "scores.tsv", sep="\t", index=False)
+
+    def timed(fn):
+        if dev == "cuda":
+            torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
+        t0 = time.time()
+        res = fn()
+        if dev == "cuda":
+            torch.cuda.synchronize()
+        return res, time.time() - t0, (torch.cuda.max_memory_allocated() / 2**20 if dev == "cuda" else 0)
+
+    paths = list(map(Path, a.inds))
+    for b0 in range(0, len(paths), max(1, a.pool)):
+        block = []
+        for d in paths[b0:b0 + max(1, a.pool)]:
+            st = json.load(open(d / "stats.json"))
+            if all(st["sample"] in done[arm] for arm in arms):
+                continue
+            zc = np.load(d / "chroms.npz")
+            blocks, meta, raw, b = windows_from_chroms(zc)
+            if not blocks:
+                continue
+            X = encode(n2m, np.concatenate([raw[bl] for bl in blocks]).astype(np.int32))
+            div = np.stack([zc["div"][bl] for bl in blocks])
+            contig = np.stack([np.repeat(m[0], W) for m in meta])
+            use = np.stack([m[2] for m in meta])
+            cid = {c: i for i, c in enumerate(pd.unique([m[0] for m in meta]))}
+            row_bin = np.stack([b[bl] for bl in blocks]).astype(np.int64) * BIN + \
+                      (np.array([cid[m[0]] for m in meta])[:, None] << 40)
+            ind = (st, X, div, contig, use)
+            block.append((ind, row_bin))
+            for arm in arms:
+                if arm in pooled or st["sample"] in done[arm]:
+                    continue
+                log = io.StringIO()
+                with contextlib.redirect_stdout(log):
+                    (lo, hi), sec, peak = timed(lambda: infer_real_founder_pairs(model, X, K, **kwargs(arm, row_bin, use)))
+                record(arm, ind, lo, hi, sec, peak, log.getvalue())
+        for arm in pooled:
+            todo = [(ind, rb) for ind, rb in block if ind[0]["sample"] not in done[arm]]
+            if not todo:
+                continue
+            items, logs = [], []
+
+            def run():
+                for (st, X, div, contig, use), rb in todo:
+                    log = io.StringIO()
+                    with contextlib.redirect_stdout(log):
+                        infer_real_founder_pairs(model, X, K, wholechrom_defer=items, **kwargs(arm, rb, use))
+                    logs.append(log.getvalue())
+                return hap_decode_wholechrom_multi(model, items, dev)
+            res, sec, peak = timed(run)
+            for (ind, _rb), (lo, hi), log in zip(todo, res, logs):
+                record(arm, ind, lo, hi, sec / len(todo), peak, log, pool_n=len(todo))
 
 if __name__ == "__main__":
     main()

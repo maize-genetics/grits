@@ -122,3 +122,24 @@ class TestGraphScan(unittest.TestCase):
                                                   knockout="homoroute", preset="placedfix_hetdel_hs", **kw)
         for x, y in zip(out[False], out[True]):
             np.testing.assert_array_equal(x, y)
+
+
+class TestWholechromMulti(unittest.TestCase):
+    def test_pooled_equals_single(self):
+        """Several samples deferred and decoded together == each decoded alone (hybrid and not, peel or not)."""
+        K = 5
+        m = _m(K, 4)
+        for peel in (None, PEEL):
+            items, single = [], []
+            for seed, hyb in ((11, True), (12, False), (13, True)):
+                data, rb = _data(K, N=6, T=24, seed=seed)
+                kw = dict(decode="wholechrom", hap_decode=dict(mode="factor"))
+                if peel:
+                    kw["peel"] = peel
+                with _route(hyb):
+                    single.append(_run(m, data, rb, K, **kw))
+                    self.assertEqual(_run(m, data, rb, K, wholechrom_defer=items, **kw), (None, None))
+            pooled = tdi.hap_decode_wholechrom_multi(m, items, "cpu", bp_bytes=1e4)    # forces several batches
+            for (a, b), (x, y) in zip(single, pooled):
+                np.testing.assert_array_equal(a, x)
+                np.testing.assert_array_equal(b, y)
