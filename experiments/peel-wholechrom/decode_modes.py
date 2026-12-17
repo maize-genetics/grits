@@ -19,6 +19,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("repo"); ap.add_argument("ckpt"); ap.add_argument("out"); ap.add_argument("list")
 ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--map-calls", action="store_true")
 ap.add_argument("--bed", action="store_true"); ap.add_argument("--batch", type=int, default=64)
+ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
 a = ap.parse_args()
 REPO = Path(a.repo); sys.path.insert(0, str(REPO)); sys.path.insert(0, str(REPO / "src"))
 from python.crf.train_diploid_indel import GRITSCRFDiploidIndel, infer_real_founder_pairs, INFERENCE_PRESETS
@@ -61,6 +62,8 @@ for tag, src in jobs:
         if arm in ("wc", "wcpeel"):
             kw.update(decode="wholechrom", own=own)
         kw.update(pr)
+        if a.hapfactor:
+            kw["hap_decode"] = dict(mode="factor")
         od = out / arm / tag; od.mkdir(parents=True, exist_ok=True)
         for f in INPUTS:
             if not (od / f).exists():

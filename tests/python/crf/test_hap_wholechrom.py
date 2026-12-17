@@ -2,6 +2,7 @@
 and on the whole-chromosome lattice, with and without the peel passes; brute force on a tiny lattice."""
 import itertools
 import unittest
+import unittest.mock
 
 import numpy as np
 import torch
@@ -103,3 +104,21 @@ class TestFactorBruteForce(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(torch.cuda.is_available(), "CUDA graph path needs a GPU")
+class TestGraphScan(unittest.TestCase):
+    def test_graph_equals_eager(self):
+        """Whole-chromosome factorised decode with CUDA-graph row loops == the eager loops (one long contig)."""
+        K = 5
+        m = _m(K, 3).cuda()
+        data, rb = _data(K, N=16, T=40, seed=5)
+        rb = rb & ((1 << 40) - 1)                                     # one contig of 640 rows (> one graph chunk)
+        kw = dict(decode="wholechrom", hap_decode=dict(mode="factor"), peel=PEEL)
+        out = {}
+        for g in (False, True):
+            with _route(True), unittest.mock.patch.object(tdi, "_GRAPH_DEFAULT", g):
+                out[g] = infer_real_founder_pairs(m, data, K, device="cuda", route=True, row_bin=rb,
+                                                  knockout="homoroute", preset="placedfix_hetdel_hs", **kw)
+        for x, y in zip(out[False], out[True]):
+            np.testing.assert_array_equal(x, y)

@@ -15,6 +15,6 @@ while read k nm s; do
 done < $G/pilot1_batch2/samples.tsv
 GPU=$(NEED_GB=15 $H/gpu_pick.sh 0 1 2>> $O/gpucheck.txt) || exit 1
 echo "decode on GPU $GPU $(date)" >> $O/gpucheck.txt
-CUDA_VISIBLE_DEVICES=$GPU OMP_NUM_THREADS=3 taskset -c $CORES $PY $H/decode_modes.py $REPO ${CKPT[$M]} $O $L --map-calls > $O/decode.log 2>&1 || { echo FAILED decode; exit 1; }
+CUDA_VISIBLE_DEVICES=$GPU OMP_NUM_THREADS=3 taskset -c $CORES $PY $H/decode_modes.py $REPO ${CKPT[$M]} $O $L --map-calls --hapfactor > $O/decode.log 2>&1 || { echo FAILED decode; exit 1; }
 OMP_NUM_THREADS=3 taskset -c $CORES $PY $H/score_amplicon.py $O > $O/score.log 2>&1
 touch $O/DONE

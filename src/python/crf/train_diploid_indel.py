@@ -1566,12 +1566,71 @@ def _hap_switch_scalars(model):
     return float(one), 2.0 * float(two)
 
 
+def _viterbi_scan(step, delta, rows, T, S, bp_dtype=torch.int32, graph=False, chunk=256):
+    """Run step(delta, r) -> (delta, src [B,S]) for t = 1..T-1, r = {name: rows[name][:, t]} (rows: [B,T,...]
+    tensors). Returns (final delta, bp [T-1,B,S]). graph=True (CUDA only): the same step ops captured once into
+    a CUDA graph of `chunk` rows and replayed per chunk (rows past T in the last chunk need rows['v'] = False,
+    which every step treats as "state unchanged"); used for long whole-chromosome sequences, where the eager
+    loop is bound by kernel-launch overhead. The kernels and their order are the same, so the result is too."""
+    B = delta.shape[0]
+    bp = torch.zeros(max(T - 1, 0), B, S, dtype=bp_dtype, device=delta.device)
+    if not graph or T - 1 <= chunk or delta.device.type != "cuda":
+        for t in range(1, T):
+            delta, src = step(delta, {k: v[:, t] for k, v in rows.items()})
+            bp[t - 1] = src.to(bp_dtype)
+        return delta, bp
+    stat = {k: v[:, 1:1 + chunk].clone() for k, v in rows.items()}
+    sd = delta.clone()
+    sbp = torch.zeros(chunk, B, S, dtype=bp_dtype, device=delta.device)
+
+    def body():
+        d = sd
+        for j in range(chunk):
+            d, src = step(d, {k: v[:, j] for k, v in stat.items()})
+            sbp[j].copy_(src.to(bp_dtype))
+        sd.copy_(d)
+    side = torch.cuda.Stream()
+    side.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(side):
+        body()                                                   # warm-up outside the graph
+    torch.cuda.current_stream().wait_stream(side)
+    g = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(g):
+        body()
+    sd.copy_(delta)
+    for t0 in range(1, T, chunk):
+        n = min(chunk, T - t0)
+        for k, v in stat.items():
+            v[:, :n].copy_(rows[k][:, t0:t0 + n])
+        if n < chunk:
+            stat["v"][:, n:] = False
+        g.replay()
+        bp[t0 - 1:t0 - 1 + n].copy_(sbp[:n])
+    return sd.clone(), bp
+
+
+def _scan_rows(model, c, valid, B, T, dev):
+    """The per-row inputs every scan step needs: c, la, aw (per row, or the window's broadcast) and v."""
+    pf = model._pf
+    la, aw = pf["la"], pf["aw"]
+    if la.dim() == 2:
+        la, aw = la.unsqueeze(1).expand(B, T, -1), aw.view(-1).unsqueeze(1).expand(B, T)
+    v = torch.ones(B, T, dtype=torch.bool, device=dev) if valid is None else valid
+    return dict(c=c.float(), la=la, aw=aw, v=v)
+
+
+def _scan_update(delta, new, src, v, ident):
+    vt = v.view(-1, 1)
+    return torch.where(vt, new, delta), torch.where(vt, src, ident)
+
+
 @torch.no_grad()
-def hap_homo_viterbi(model, E, c, valid=None):
+def hap_homo_viterbi(model, E, c, valid=None, graph=False):
     """Homozygous-only Viterbi over K states: the pair Viterbi restricted to the diagonal {k, k} (the router's
     non-hybrid decode), O(K) per row. E [B,T,K] diagonal emission, c [B,T]. Returns [B,T] founder path.
     model._pf la / aw may be per row ([B,T,K] / [B,T], whole-chromosome sequences); valid [B,T] bool (None =
-    all rows): rows past a sequence's end leave the state unchanged (padded batch of chromosomes)."""
+    all rows): rows past a sequence's end leave the state unchanged (padded batch of chromosomes); graph: see
+    _viterbi_scan."""
     pf = model._pf
     la, aw = pf["la"], pf["aw"]
     rowwise = la.dim() == 3
@@ -1583,13 +1642,11 @@ def hap_homo_viterbi(model, E, c, valid=None):
     la0, aw0 = (la[:, 0], aw[:, 0]) if rowwise else (la, aw)
     awc = aw0.view(-1, 1)
     delta = E[:, 0] + awc * (la0 + la0) + 0.0
-    bp = torch.zeros(T - 1, B, K, dtype=torch.int32, device=E.device)
-    tp2 = awc * (la0 + la0)                                       # entering {k,k} from {i,i}: 2 new k
-    for t in range(1, T):
-        if rowwise:
-            awc = aw[:, t].view(-1, 1)
-            tp2 = awc * (la[:, t] + la[:, t])
-        ct = c[:, t].view(-1, 1)
+
+    def step(delta, r):
+        awc = r["aw"].view(-1, 1)
+        tp2 = awc * (r["la"] + r["la"])                           # entering {k,k} from {i,i}: 2 new k
+        ct = r["c"].view(-1, 1)
         tr_stay = (-ct) * 0.0 + sb
         tr_sw = ((-ct) * s2 + sb * 0.0) + tp2
         m1, i1 = _first_max(delta)
@@ -1599,13 +1656,10 @@ def hap_homo_viterbi(model, E, c, valid=None):
         mg = torch.where(ex, m2.unsqueeze(1), m1.unsqueeze(1))
         ig = torch.where(ex, i2.unsqueeze(1), i1.unsqueeze(1))
         best, src = _pick([(delta + (tr_stay + 0.0 * tp2), ar), (mg + tr_sw, ig.expand(B, K))])
-        if valid is None:
-            delta = E[:, t] + best
-        else:
-            vt = valid[:, t].view(-1, 1)
-            delta = torch.where(vt, E[:, t] + best, delta)
-            src = torch.where(vt, src, ar)
-        bp[t - 1] = src.to(torch.int32)
+        return _scan_update(delta, r["e"] + best, src, r["v"], ar)
+    rows = _scan_rows(model, c, valid, B, T, E.device)
+    rows["e"] = E
+    delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
     path = torch.zeros(B, T, dtype=torch.long, device=E.device)
     path[:, T - 1] = delta.argmax(1)
     for t in range(T - 2, -1, -1):
@@ -1614,13 +1668,13 @@ def hap_homo_viterbi(model, E, c, valid=None):
 
 
 @torch.no_grad()
-def hap_slice_viterbi(model, E, c, f, valid=None):
+def hap_slice_viterbi(model, E, c, f, valid=None, graph=False):
     """Exact pair Viterbi restricted to the slice {f_t, k}: E [B,T,K] slice emission (pf_slice_emission(f),
     optionally tempered), c [B,T], f [B,T] fixed founder. Transitions are the pair CRF's own (multiset
     founder changes; hap_switch scaling via model._hs_scalars; affinity prior of each newly entered founder),
     including the phase-free moves: when f changes a -> a' a free b = a' may become a at no switch cost.
-    O(K) per row. Returns [B,T] free founder; the pair at t is {f_t, free_t}. Per-row la / aw and valid as
-    hap_homo_viterbi."""
+    O(K) per row. Returns [B,T] free founder; the pair at t is {f_t, free_t}. Per-row la / aw, valid and graph
+    as hap_homo_viterbi."""
     pf = model._pf
     la_all, aw_all = pf["la"], pf["aw"]
     rowwise = la_all.dim() == 3
@@ -1634,13 +1688,12 @@ def hap_slice_viterbi(model, E, c, f, valid=None):
     awc = aw.view(-1, 1)
     f0 = f[:, :1]
     delta = E[:, 0] + awc * (la.gather(1, f0) + la) + 0.0
-    bp = torch.zeros(T - 1, B, K, dtype=torch.int32, device=dev)
     ninf = float("-inf")
-    for t in range(1, T):
-        if rowwise:
-            la, awc = la_all[:, t], aw_all[:, t].view(-1, 1)
-        a = f[:, t - 1:t]; a2 = f[:, t:t + 1]                    # [B,1]
-        ct = c[:, t].view(-1, 1)
+
+    def step(delta, r):
+        la, awc = r["la"], r["aw"].view(-1, 1)
+        a = r["a"].view(-1, 1); a2 = r["a2"].view(-1, 1)          # [B,1]
+        ct = r["c"].view(-1, 1)
         tr_stay = (-ct) * 0.0 + sb + awc * 0.0
         base1 = (-ct) * s1 + sb * 0.0
         tr1 = base1 + awc * (la + 0.0)                            # one new founder k          [B,K]
@@ -1675,13 +1728,12 @@ def hap_slice_viterbi(model, E, c, f, valid=None):
         same = a == a2
         best = torch.where(same, v_same, v_diff)
         src = torch.where(same, s_same, s_diff)
-        if valid is None:
-            delta = E[:, t] + best
-        else:
-            vt = valid[:, t].view(-1, 1)
-            delta = torch.where(vt, E[:, t] + best, delta)
-            src = torch.where(vt, src, ar)
-        bp[t - 1] = src.to(torch.int32)
+        return _scan_update(delta, r["e"] + best, src, r["v"], ar)
+    rows = _scan_rows(model, c, valid, B, T, dev)
+    rows["e"] = E
+    rows["a"] = torch.cat([f[:, :1], f[:, :-1]], 1)               # row t: the fixed founder at t-1
+    rows["a2"] = f
+    delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
     free = torch.zeros(B, T, dtype=torch.long, device=dev)
     free[:, T - 1] = delta.argmax(1)
     for t in range(T - 2, -1, -1):
@@ -1792,22 +1844,42 @@ def hap_shortlist_pair_viterbi(model, c, cand):
 
 def _pair_row_emission(pf, t, gi, gj):
     """[B,C] pair emission at row t for per-window founder pairs gi, gj [B,C] (same ops as pf_slice_emission)."""
-    ll, lw = pf["ll"][:, t], pf["lw"]
+    return _pair_row_emission_r(pf, _pf_row(pf, t), gi, gj)
+
+
+def _pf_rows(pf):
+    """The [B,T,...] row tensors of a pair-free state, flat by name (for _viterbi_scan)."""
+    r = dict(ll=pf["ll"], log_g=pf["log_g"], log_1mg=pf["log_1mg"])
+    if pf["lw"] is not None:
+        r["lw"] = pf["lw"]
+    if pf["lq"] is not None:
+        r["lq0"], r["lq1"] = pf["lq"]
+    if pf["dos"] is not None:
+        r["dw"], r["deleted"], r["logp"] = pf["dos"]
+    return r
+
+
+def _pf_row(pf, t):
+    return {k: v[:, t] for k, v in _pf_rows(pf).items()}
+
+
+def _pair_row_emission_r(pf, r, gi, gj):
+    """_pair_row_emission from one row's tensors r (_pf_row) and pf's flags."""
+    ll = r["ll"]
     li, lj = ll.gather(1, gi), ll.gather(1, gj)
-    if lw is not None:
-        w = lw[:, t]
+    if pf["lw"] is not None:
+        w = r["lw"]
         wi, wj = w.gather(1, gi), w.gather(1, gj)
         mix = torch.logaddexp(wi + li, wj + lj) - torch.logaddexp(wi, wj)
     else:
         mix = torch.logaddexp(li, lj) - math.log(2.0)
-    e = torch.logaddexp(pf["log_g"][:, t] + mix, pf["log_1mg"][:, t])
+    e = torch.logaddexp(r["log_g"] + mix, r["log_1mg"])
     same = gi == gj
     if pf["lq"] is not None:
-        e = e + torch.where(same, pf["lq"][0][:, t], pf["lq"][1][:, t])
+        e = e + torch.where(same, r["lq0"], r["lq1"])
     if pf["dos"] is not None:
-        dw, deleted, logp = pf["dos"]
-        dl = deleted[:, t]
-        e = e + dw[:, t] * logp[:, t].gather(1, dl.gather(1, gi) + dl.gather(1, gj))
+        dl = r["deleted"]
+        e = e + r["dw"] * r["logp"].gather(1, dl.gather(1, gi) + dl.gather(1, gj))
     Kf = pf["Kf"]
     if pf["nonull"]:
         e = e.masked_fill((gi == Kf) | (gj == Kf), -1e4)
@@ -1834,7 +1906,7 @@ def _pair_index_tables(K, device):
 
 
 @torch.no_grad()
-def hap_factor_pair_viterbi(model, c, valid=None):
+def hap_factor_pair_viterbi(model, c, valid=None, graph=False):
     """Exact pair-CRF Viterbi in O(K^2) per row instead of O(P^2) = O(K^4): the pair transition factorises per
     haplotype, so the best predecessor of {x, y} is the best of: stay; keep x and switch the other haplotype to
     y (max over {x, z}, z != y: per-founder row maxima of the pair scores); keep y, switch to x; or switch both
@@ -1842,7 +1914,7 @@ def hap_factor_pair_viterbi(model, c, valid=None):
     state. Exact when switches cost >= 0 and the affinity prior is <= 0 (always true for the trained heads:
     c = -logit(p) + log 2 with p < 2/3, la = log of a normalised affinity, aw >= 0), with the pair Viterbi's
     first-index tie rule. Memory O(B * T * P) backpointers (int16 when P < 32768). Returns (lo, hi) [B,T].
-    Per-row la / aw and valid as hap_homo_viterbi (whole-chromosome sequences)."""
+    Per-row la / aw, valid and graph as hap_homo_viterbi (whole-chromosome sequences)."""
     pf = model._pf
     B, T, K = pf["ll"].shape
     dev = pf["ll"].device
@@ -1855,14 +1927,13 @@ def hap_factor_pair_viterbi(model, c, valid=None):
     PI, PJ = pi.expand(B, P), pj.expand(B, P)
     lai, laj = la[:, pi], la[:, pj]
     delta = _pair_row_emission(pf, 0, PI, PJ) + aw * (lai + laj) + 0.0
-    bp = torch.zeros(T - 1, B, P, dtype=torch.int16 if P < 32768 else torch.int32, device=dev)
     ninf = float("-inf")
     arP = torch.arange(P, device=dev).expand(B, P)
-    for t in range(1, T):
-        if rowwise:
-            la, aw = pf["la"][:, t], pf["aw"][:, t].view(-1, 1)
-            lai, laj = la[:, pi], la[:, pj]
-        ct = c[:, t].float().view(-1, 1)
+
+    def step(delta, r):
+        la, aw = r["la"], r["aw"].view(-1, 1)
+        lai, laj = la[:, pi], la[:, pj]
+        ct = r["c"].view(-1, 1)
         D = delta[:, pt]                                                        # [B,K,K] symmetric
         r1, z1 = _first_max(D)                                                  # per founder x: best {x, z}
         r2, z2 = _first_max(D.scatter(2, z1.unsqueeze(-1), ninf))
@@ -1881,13 +1952,10 @@ def hap_factor_pair_viterbi(model, c, valid=None):
                            (rx + tr_y, pt[pi.expand(B, P), zx]),
                            (ry + tr_x, pt[pj.expand(B, P), zy]),
                            (g.unsqueeze(1) + tr2, gi.unsqueeze(1).expand(B, P))])
-        if valid is None:
-            delta = _pair_row_emission(pf, t, PI, PJ) + best
-        else:
-            vt = valid[:, t].view(-1, 1)
-            delta = torch.where(vt, _pair_row_emission(pf, t, PI, PJ) + best, delta)
-            src = torch.where(vt, src, arP)
-        bp[t - 1] = src.to(bp.dtype)
+        return _scan_update(delta, _pair_row_emission_r(pf, r, PI, PJ) + best, src, r["v"], arP)
+    rows = _scan_rows(model, c, valid, B, T, dev)
+    rows.update(_pf_rows(pf))
+    delta, bp = _viterbi_scan(step, delta, rows, T, P, torch.int16 if P < 32768 else torch.int32, graph=graph)
     path = torch.zeros(B, T, dtype=torch.long, device=dev)
     path[:, T - 1] = delta.argmax(1)
     for t in range(T - 2, -1, -1):
@@ -1896,7 +1964,8 @@ def hap_factor_pair_viterbi(model, c, valid=None):
 
 
 @torch.no_grad()
-def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="alt", shortlist=16, valid=None):
+def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="alt", shortlist=16, valid=None,
+                     graph=False):
     """Pair-free decode of one window batch after a pair-free forward. Returns (lo, hi) [B,T].
     Non-hybrid (or model._pf['homo']): the homozygous Viterbi only (identical to the pair decode's homoroute).
     Hybrid pass 1, by mode:
@@ -1909,12 +1978,13 @@ def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="
     Then, with peel_cfg = (beta, gamma, iters), the peel passes of peel_decode over slices (phase, fix the
     better-supported track, tempered slice re-decodes), O(K) per row.
     valid [B,T] bool (None = every row; mode "factor" only): rows past each sequence's end in a padded batch of
-    whole-chromosome sequences (hap_decode_wholechrom); the caller gives them no MATCH in tern."""
-    h = hap_homo_viterbi(model, pf_slice_emission(model, None), c, valid=valid)
+    whole-chromosome sequences (hap_decode_wholechrom); the caller gives them no MATCH in tern. graph: CUDA-graph
+    the row loops (_viterbi_scan; same result)."""
+    h = hap_homo_viterbi(model, pf_slice_emission(model, None), c, valid=valid, graph=graph)
     if not hybrid or model._pf["homo"]:
         return h, h
     if mode == "factor":
-        lo, hi = hap_factor_pair_viterbi(model, c, valid=valid)
+        lo, hi = hap_factor_pair_viterbi(model, c, valid=valid, graph=graph)
     elif valid is not None:
         raise ValueError("valid= (whole-chromosome sequences) needs hap_decode mode 'factor'")
     elif mode in ("alt", "shortlist"):
@@ -1944,16 +2014,17 @@ def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="
         mf = match.gather(2, fixed.unsqueeze(-1)).squeeze(-1)
         E = pf_slice_emission(model, fixed)
         w = torch.where(mf, torch.full_like(mf, beta, dtype=E.dtype), torch.full_like(mf, gamma, dtype=E.dtype))
-        free = hap_slice_viterbi(model, E.float() * w.unsqueeze(-1), c, fixed, valid=valid)
+        free = hap_slice_viterbi(model, E.float() * w.unsqueeze(-1), c, fixed, valid=valid, graph=graph)
         lo, hi = torch.minimum(fixed, free), torch.maximum(fixed, free)
         fixed = free
     return lo, hi
 
 
 _PF_ROW_KEYS = ("ll", "lw", "log_g", "log_1mg")
+_GRAPH_DEFAULT = True           # hap_decode_wholechrom on CUDA: CUDA-graph the row loops (tests switch it off)
 
 
-def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel_cfg=None, own=None):
+def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel_cfg=None, own=None, graph=None):
     """decode="wholechrom" with the factorised pair decode (hap_decode mode "factor"): each contig's owned rows
     laid end to end (as _viterbi_wholechrom, including its first row = row 0 of the contig's first window) and
     decoded as one sequence by hap_decode_batch -- homozygous Viterbi (non-hybrid), else the exact factorised
@@ -1963,6 +2034,8 @@ def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel
     of [N,T,...] row tensors, la [N,K], aw [N], lq / dos tuples); C [N,T]; tern [N,T,Kf]. Returns (lo, hi) [N*T]
     founder indices (rows a window does not own are meaningless)."""
     N, T = C.shape
+    if graph is None:                                       # CUDA graphs on GPU (launch-bound long row loops)
+        graph = _GRAPH_DEFAULT and torch.device(device).type == "cuda"
     rows = [sw * T + sp for sw, sp in _wholechrom_rows(contig, own, N, T)]
     src = [np.concatenate([[r[0] // T * T], r[1:]]) for r in rows]   # as _viterbi_wholechrom: the first row's
     L = max(len(r) for r in rows)                                    # input is row 0 of the first window
@@ -1987,7 +2060,8 @@ def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel
     saved = model._pf
     model._pf = pf
     try:
-        lo, hi = hap_decode_batch(model, cs, tn, hybrid=hybrid, peel_cfg=peel_cfg, mode="factor", valid=valid)
+        lo, hi = hap_decode_batch(model, cs, tn, hybrid=hybrid, peel_cfg=peel_cfg, mode="factor", valid=valid,
+                                  graph=graph)
     finally:
         model._pf = saved
     lo_o = np.zeros(N * T, np.int64); hi_o = np.zeros(N * T, np.int64)

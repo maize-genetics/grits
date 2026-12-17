@@ -95,6 +95,8 @@ def main():
     ap.add_argument("out"); ap.add_argument("inds", nargs="+")
     ap.add_argument("--ckpt", required=True); ap.add_argument("--repo", required=True)
     ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--save-calls", action="store_true", help="also write <arm>/<sample>.calls.npz (lo, hi, use)")
+    ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
     a = ap.parse_args()
     sys.path.insert(0, a.repo); sys.path.insert(0, str(Path(a.repo) / "src"))
     from python.crf.train_diploid_indel import GRITSCRFDiploidIndel, infer_real_founder_pairs, INFERENCE_PRESETS
@@ -126,6 +128,8 @@ def main():
             if arm in ("wc", "wcpeel"):
                 kw.update(decode="wholechrom", own=use)
             kw.update(pr)
+            if a.hapfactor:
+                kw["hap_decode"] = dict(mode="factor")
             if dev == "cuda":
                 torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
             t0 = time.time()
@@ -137,6 +141,8 @@ def main():
             sec = time.time() - t0
             peak = torch.cuda.max_memory_allocated() / 2**20 if dev == "cuda" else 0
             (out / arm / f"{st['sample']}.decode.log").write_text(log.getvalue())
+            if a.save_calls:
+                np.savez_compressed(out / arm / f"{st['sample']}.calls.npz", lo=lo, hi=hi, use=use)
             hyb = "hybrid=True" in log.getvalue()
             peel_on = "peel: hybrid ->" in log.getvalue()
             r = dict(sample=st["sample"], depth=st["depth"], cross=st["cross"], diverged=st["diverged"],
