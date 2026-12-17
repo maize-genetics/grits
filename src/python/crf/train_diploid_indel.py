@@ -1289,6 +1289,16 @@ def peel_fixed_track(a, b, match):
 
 
 @torch.no_grad()
+def peel_row_emission(model, emis_p, mf, fixed, beta, gamma):
+    """The peel re-decode's row term (any leading shape [..., P]): pairs without the fixed founder are masked
+    out (-1e4); the pair emission is x beta on rows the fixed founder MATCHes (mf) and x gamma elsewhere."""
+    w = torch.where(mf, torch.full_like(mf, beta, dtype=emis_p.dtype),
+                    torch.full_like(mf, gamma, dtype=emis_p.dtype))
+    has = (model.pi.view(1, 1, -1) == fixed.unsqueeze(-1)) | (model.pj.view(1, 1, -1) == fixed.unsqueeze(-1))
+    return (emis_p.float() * w.unsqueeze(-1)).masked_fill(~has, -1e4)
+
+
+@torch.no_grad()
 def peel_redecode(model, emis_p, c, match, fixed, beta, gamma):
     """One peel pass: haploid re-decode of the haplotype NOT carried by `fixed` ([B,T] founder per row).
     The other haplotype's founder is held at `fixed`, so only pairs (fixed_t, k) are allowed; the row term is
@@ -1299,10 +1309,7 @@ def peel_redecode(model, emis_p, c, match, fixed, beta, gamma):
     beta = gamma = 1 is the pass-1 Viterbi restricted to pass 1's own fixed track = pass 1's path.
     Returns ([B,T] pair path, [B,T] free founder)."""
     mf = match.gather(2, fixed.unsqueeze(-1)).squeeze(-1)                         # [B,T] bool
-    w = torch.where(mf, torch.full_like(mf, beta, dtype=emis_p.dtype),
-                    torch.full_like(mf, gamma, dtype=emis_p.dtype))
-    has = (model.pi.view(1, 1, -1) == fixed.unsqueeze(-1)) | (model.pj.view(1, 1, -1) == fixed.unsqueeze(-1))
-    e2 = (emis_p.float() * w.unsqueeze(-1)).masked_fill(~has, -1e4)
+    e2 = peel_row_emission(model, emis_p, mf, fixed, beta, gamma)
     path = model.crf_decode(e2, c)
     lo, hi = model.pi[path], model.pj[path]
     return path, torch.where(lo == fixed, hi, lo)
@@ -1323,6 +1330,37 @@ def peel_decode(model, emis_p, c, tern, pass1, beta, gamma, iters=1):
     for _ in range(max(int(iters), 1)):
         path, free = peel_redecode(model, emis_p, c, match, fixed, beta, gamma)
         fixed = free
+    return path
+
+
+@torch.no_grad()
+def peel_decode_wholechrom(model, E, C, V, I, contig, device, tern, pass1, beta, gamma, iters=1, own=None):
+    """peel_decode on the whole-chromosome lattice (decode="wholechrom"): the same steps with each contig's
+    owned rows laid end to end as ONE track instead of per 512-row window. pass1 [N*T] = the whole-chromosome
+    pair path (_viterbi_wholechrom); it is phased per contig (phase_pair_path), the better-supported track is
+    fixed per segment (peel_fixed_track), and the other haplotype is re-decoded by _viterbi_wholechrom over the
+    pairs (fixed, k) with peel_row_emission rows; iters >= 2 alternates. tern [N,T,K] real ternary. Returns
+    [N*T] pair indices (rows a window does not own are meaningless, as in _viterbi_wholechrom)."""
+    N, T = tern.shape[:2]
+    match = torch.as_tensor(np.round(np.asarray(tern)) == TERN_MATCH)             # [N,T,Kf]
+    match = torch.cat([match, torch.zeros_like(match[..., :1])], -1).reshape(N * T, -1)   # + null founder
+    pass1 = torch.as_tensor(pass1).long().cpu()
+    rows = [sw * T + sp for sw, sp in _wholechrom_rows(contig, own, N, T)]
+    L = max(len(r) for r in rows)
+    # pad each contig to L by repeating its last row (no new segment) with no MATCH (no read support)
+    idx = torch.tensor(np.stack([np.concatenate([r, np.full(L - len(r), r[-1])]) for r in rows]))
+    pad = torch.tensor(np.stack([np.arange(L) >= len(r) for r in rows]))
+    p = pass1[idx]
+    a, b = phase_pair_path(model.pi.cpu()[p], model.pj.cpu()[p])
+    fixed_c = peel_fixed_track(a, b, match[idx] & ~pad.unsqueeze(-1))
+    fixed = torch.zeros(N * T, dtype=torch.long)
+    fixed[idx[~pad]] = fixed_c[~pad]
+    path = pass1
+    for _ in range(max(int(iters), 1)):
+        mf = match.gather(1, fixed.unsqueeze(-1)).squeeze(-1)
+        path = _viterbi_wholechrom(model, E, C, V, I, contig, device, own=own, peel=(fixed, mf, beta, gamma))
+        lo, hi = model.pi.cpu()[path], model.pj.cpu()[path]
+        fixed = torch.where(lo == fixed, hi, lo)
     return path
 
 
@@ -1360,9 +1398,10 @@ def infer_real_founder_pairs(model, data, num_parents, *args, preset=None, del_r
     route=True): dict(one=, two=) or dict(levels=...) -- per-haplotype switch pricing (hap_switch_nsw)
     applied ONLY to samples the router calls hybrid; homozygous decodes are untouched. heldout_only=True
     also leaves hybrids the router calls in-panel (p90 < ROUTE_P90_INPANEL_HYB) untouched. peel (None = off,
-    bit-identical; needs route=True, supervised-heads model, per-window viterbi decode): dict(beta=, gamma=,
-    iters=[, heldout_only=]) or dict(levels=...) -- two-pass peel re-decode (peel_decode) of router-hybrid
-    samples only."""
+    bit-identical; needs route=True, supervised-heads model, decode "viterbi" or "wholechrom"): dict(beta=, gamma=,
+    iters=[, heldout_only=]) or dict(levels=...) -- two-pass peel re-decode of router-hybrid samples only
+    (peel_decode per window; peel_decode_wholechrom on the whole-chromosome lattice, same steps and levels:
+    the level is chosen from the sample's own row density in both modes)."""
     global ROUTE_DISJ_HYBRID
     if preset is not None:
         pr = INFERENCE_PRESETS[preset]
@@ -1524,8 +1563,8 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
     if peel is not None:
         if not route:
             raise ValueError("peel needs route=True (it applies to router-hybrid samples only)")
-        if decode != "viterbi" or getattr(model, "supervised_heads", "off") == "off":
-            raise ValueError("peel needs a supervised-heads model and decode='viterbi'")
+        if decode not in ("viterbi", "wholechrom") or getattr(model, "supervised_heads", "off") == "off":
+            raise ValueError("peel needs a supervised-heads model and decode='viterbi' or 'wholechrom'")
         pc = peel_for_sample(peel, row_bin, dens=lvl_dens)
         if pc is not None and r["hybrid"] and not (pc[3] and r["in_panel"]):
             peel_cfg = pc
@@ -1665,26 +1704,35 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
     if wholechrom:
         T = data.shape[1]
         contig = np.asarray(row_bin)[:, 0] >> 40
-        pred = _viterbi_wholechrom(model, torch.cat(wc_E), torch.cat(wc_C), torch.cat(wc_V), torch.cat(wc_I),
-                                   contig, device, own=own)
+        E, C, V, I = torch.cat(wc_E), torch.cat(wc_C), torch.cat(wc_V), torch.cat(wc_I)
+        pred = _viterbi_wholechrom(model, E, C, V, I, contig, device, own=own)
+        if peel_cfg is not None:
+            pred = peel_decode_wholechrom(model, E, C, V, I, contig, device, tern, pred, *peel_cfg[:3], own=own)
         return model.pi[pred].cpu().numpy().reshape(N, T), model.pj[pred].cpu().numpy().reshape(N, T)
     return np.concatenate(preds_lo), np.concatenate(preds_hi)
 
 
 @torch.no_grad()
-def _viterbi_wholechrom(model, E, C, V, I, contig, device, chunk=4096, own=None):
-    """One Viterbi per contig over its windows laid end to end, contigs as a padded batch.
-    E [N,T,P] pair emissions, C [N,T] switch costs (C[:,0] = the cost into a window's first row),
-    V [N,K+1] per-window affinity vectors (prior = V[newf1] + V[newf2]), I [N,P] initial priors,
-    contig [N] contig id per window (windows of a contig are consecutive). Returns [N*T] pair indices."""
-    N, T, P = E.shape
+def _wholechrom_rows(contig, own, N, T):
+    """Per contig (in first-appearance order): (window, row-in-window) arrays of its owned rows, end to end."""
     order = np.unique(contig, return_index=True)[1]
     ids = contig[np.sort(order)]
     wins = [np.nonzero(contig == c)[0] for c in ids]
     own = np.ones((N, T), bool) if own is None else np.asarray(own, bool)
-    seqs = [(np.repeat(w, own[w].sum(1)), np.concatenate([np.nonzero(own[x])[0] for x in w])) for w in wins]
+    return [(np.repeat(w, own[w].sum(1)), np.concatenate([np.nonzero(own[x])[0] for x in w])) for w in wins]
+
+
+def _viterbi_wholechrom(model, E, C, V, I, contig, device, chunk=4096, own=None, peel=None):
+    """One Viterbi per contig over its windows laid end to end, contigs as a padded batch.
+    E [N,T,P] pair emissions, C [N,T] switch costs (C[:,0] = the cost into a window's first row),
+    V [N,K+1] per-window affinity vectors (prior = V[newf1] + V[newf2]), I [N,P] initial priors,
+    contig [N] contig id per window (windows of a contig are consecutive). Returns [N*T] pair indices.
+    peel (None = off): (fixed [N*T] founder, mf [N*T] bool, beta, gamma) -- each row's emission becomes
+    peel_row_emission (the peel re-decode of peel_decode_wholechrom), applied chunk by chunk."""
+    N, T, P = E.shape
+    seqs = _wholechrom_rows(contig, own, N, T)
     L = max(len(sw) for sw, _ in seqs)
-    nc = len(wins)
+    nc = len(seqs)
     rowwin = np.zeros((nc, L), np.int64)
     rowpos = np.zeros((nc, L), np.int64)
     valid = np.zeros((nc, L), bool)
@@ -1700,12 +1748,22 @@ def _viterbi_wholechrom(model, E, C, V, I, contig, device, chunk=4096, own=None)
     valid_t = torch.tensor(valid, device=device)
     bp = torch.zeros(L, nc, P, dtype=torch.int16, device=device)
     ident = torch.arange(P, device=device).expand(nc, P)
+    if peel is not None:
+        pf, pm, pbeta, pgamma = peel
+        pe = lambda e, w, r: peel_row_emission(model, e, pm[w * T + r].to(device), pf[w * T + r].to(device),
+                                               pbeta, pgamma)
     w0 = torch.tensor(rowwin[:, 0])
-    delta = E[w0, 0].to(device) + I[w0].to(device)
+    p0 = torch.zeros_like(w0)                          # row 0 of the contig's first window (as pass 1)
+    e0 = E[w0, p0].to(device)
+    if peel is not None:
+        e0 = pe(e0.unsqueeze(1), w0.unsqueeze(1), p0.unsqueeze(1)).squeeze(1)
+    delta = e0 + I[w0].to(device)
     for c0 in range(1, L, chunk):
         c1 = min(L, c0 + chunk)
         rw = torch.tensor(rowwin[:, c0:c1]); rp = torch.tensor(rowpos[:, c0:c1])
         Eb = E[rw, rp].to(device)                      # [nc, n, P]
+        if peel is not None:
+            Eb = pe(Eb, rw, rp)
         Cb = C[rw, rp].to(device)                      # [nc, n]
         rwd = rw.to(device)
         for j in range(c1 - c0):
