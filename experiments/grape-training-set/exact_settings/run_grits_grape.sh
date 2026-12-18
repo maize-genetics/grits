@@ -8,8 +8,8 @@
 #        -> 3 ropebwt_npy_to_matrix.py (model input) -> 4 grape_decode.py (decode, preset placedfix_hetdel_hs_peel;
 #        default mode grape61_v2wgs: whole-chromosome decode, no peel, factorised; amplicon and whole-genome alike)
 #        -> 5 one BED per sample (chr01..chr19 concatenated)
-# The default mode needs GRITS branch local/peel-wholechrom (see EXACT_PARAMETERS.md); the other modes run on
-# local/grape-training-set too and reproduce the results sent before 18 Dec 2026.
+# The default mode needs GRITS branch grape-decode-modes (github.com/maize-genetics/grits; see EXACT_PARAMETERS.md);
+# the other modes run on grape-training-set too and reproduce the results sent before 18 Dec 2026.
 set -euo pipefail
 
 # ---------------- inputs (edit) ----------------
@@ -27,7 +27,7 @@ PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated ha
 RB3=${RB3:-<ropebwt3>}                   # ropebwt3-phg binary (develop, commit ca21f5f or later; refmap code unchanged to 40f341d)
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
 GRITS_REPO=${GRITS_REPO:-<grits_repo>}   # GRITS checkout (folder that contains src/python/crf/train_diploid_indel.py);
-                                         # grape61_v2wgs needs branch local/peel-wholechrom (commit in EXACT_PARAMETERS.md)
+                                         # grape61_v2wgs needs branch grape-decode-modes (commit in EXACT_PARAMETERS.md)
 HELPERS=${HELPERS:-<helper_dir>}         # folder with grape_prepare.py and grape_decode.py
 PYTHON=${PYTHON:-python}                 # Python with torch, lightning, numpy, pandas (see doc for versions)
 GRAPE_V2_CKPT=${GRAPE_V2_CKPT:-<grape_v2wgs_checkpoint>}   # grape-v2wgs-stage2/last.ckpt (sha256 ff088234...)

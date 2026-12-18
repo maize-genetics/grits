@@ -29,13 +29,19 @@ A ready-made script, `run_grits_grape.sh` (beside this file), does all of it for
 
 `grape_decode.py` call: `python -I <helper_dir>/grape_decode.py <grits_repo> <grape_v2wgs_checkpoint> <run> --decode wholechrom --no-peel --factorised --batch 64`
 
-**This needs newer GRITS code.** The new decode options (whole-chromosome decode with the factorised decoder, peel
-off) need GRITS branch `local/peel-wholechrom`, commit `fdfb7df` or later (decoder code; stacked on `local/grape-training-set`
-`7383408`). **That branch is not pushed to GitHub yet** (nor is `local/grape-training-set`); until it is, a
-colleague cannot run the recommended default from a public checkout: ask us for the code. On `develop` the new
-options are missing and the decode stops with an error; without the options `develop` runs the earlier decode
-(modes `grape61` / `maize_*`, section 1). With the options off, `local/peel-wholechrom` reproduces the earlier
-calls byte for byte (section 8, re-checked 18 Dec).
+**This needs newer GRITS code, now on GitHub.** The new decode options (whole-chromosome decode with the
+factorised decoder, peel off) are on branch **`grape-decode-modes`** of maize-genetics/grits (commit `7eb3c81` or
+later; stacked on branch `grape-training-set`, `7383408`, which is forked from `develop` `c45d807`). Get it with:
+
+```
+git clone https://github.com/maize-genetics/grits.git <grits_repo>
+cd <grits_repo> && git checkout grape-decode-modes
+```
+
+The same branch has this package under `experiments/grape-training-set/exact_settings/` (use it as `<helper_dir>`).
+On `develop` the new options are missing and the decode stops with an error; without the options `develop` runs the
+earlier decode (modes `grape61` / `maize_*`, section 1). With the options off, `grape-decode-modes` reproduces the
+earlier calls byte for byte (section 8, re-checked 18 Dec).
 
 **Why** (all measured, decode comparison of 17 Dec, grape-v2wgs, same inputs in every arm):
 
@@ -119,8 +125,8 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 | Item | Version we used | Notes |
 |---|---|---|
 | ropebwt3-phg | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
-| GRITS, recommended default (section R) | branch `local/peel-wholechrom`, commit `fdfb7df` (17 Dec 2026; decoder code, any later commit of the branch has the same decoder), stacked on `local/grape-training-set` `7383408` | **Not pushed** (local branch; ask us). Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
-| GRITS, earlier modes | branch `local/grape-training-set`, commit `01b30dd` (16 Dec 2026), forked from `develop` at `c45d807` | The decode path (`train_diploid_indel.py`) differs from `develop` only by options that are off by default (posterior, xo_gap, training row mask). Checked by result, not only by reading: maize-model decodes with this branch and with an older `develop`-based checkout (`52b5c57`) are byte-identical on 6 of 6 sample x mode tests. `ropebwt_npy_to_matrix.py` and `bed_io/bed.py` are the same as on `develop`. Inferred, not run: `develop` (`c45d807` or later) should give the same calls for both models, since the extra code is off by default; we did not decode on a plain `develop` checkout. |
+| GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
+| GRITS, earlier modes | branch `local/grape-training-set` (on GitHub: `grape-training-set`), commit `01b30dd` (16 Dec 2026), forked from `develop` at `c45d807` | The decode path (`train_diploid_indel.py`) differs from `develop` only by options that are off by default (posterior, xo_gap, training row mask). Checked by result, not only by reading: maize-model decodes with this branch and with an older `develop`-based checkout (`52b5c57`) are byte-identical on 6 of 6 sample x mode tests. `ropebwt_npy_to_matrix.py` and `bed_io/bed.py` are the same as on `develop`. Inferred, not run: `develop` (`c45d807` or later) should give the same calls for both models, since the extra code is off by default; we did not decode on a plain `develop` checkout. |
 | Python | 3.10.18 | |
 | torch | 2.12.1+cu130 (CUDA 13.0) | |
 | lightning | 2.5.2 | numpy 2.2.6, pandas 2.3.1 |
@@ -218,7 +224,7 @@ python -I <helper_dir>/grape_decode.py <grits_repo> <checkpoint> <run> [<run2> .
 Without options (modes `grape61`, `maize_best25`, `maize_parents`; the earlier decode) it calls:
 `infer_real_founder_pairs(model, data, K, device, batch_size=64, route=True, row_bin=<contig,bin>, knockout="homoroute", preset="placedfix_hetdel_hs_peel")`.
 
-Options (recommended grape default, section R; need GRITS `local/peel-wholechrom`):
+Options (recommended grape default, section R; need GRITS branch `grape-decode-modes`):
 
 | Option | What it does | Default | `grape61_v2wgs` |
 |---|---|---|---|
@@ -312,7 +318,7 @@ no-filter run (medians per sample).
 - **Decode batching:** decoding several samples in one `grape_decode.py` call gives the same result as one at a time
   (our 40-sample batch equals the one-sample script run, measured).
 - **Code version:** GRITS branches differ only by default-off options for this path (section 1). The new default
-  needs `local/peel-wholechrom` (not pushed).
+  needs branch `grape-decode-modes`.
 
 
 ## 8. Checksums to confirm you reproduce us
@@ -332,7 +338,7 @@ the one-file-per-sample BED as the script writes it (header of chr01, then chr01
 | | maize best 25 (CPU): route, BED md5, segments | `disj=0.6523 p90=0.359 hybrid=True in_panel=True`, `56e9d5b785c572086804e3bf7a124d6a`, 39 |
 | | maize parents (6 haplotypes, CPU): route, BED md5, segments | `disj=0.4858 p90=0.147 hybrid=True in_panel=True`, `cdb4735fb58c9aab6edac3b08e6a1eeb`, 37 |
 
-**Recommended default (`MODEL=grape61_v2wgs`, section R; GPU, H200; GRITS `local/peel-wholechrom` `fdfb7df`, 18 Dec 2026):**
+**Recommended default (`MODEL=grape61_v2wgs`, section R; GPU, H200; GRITS `grape-decode-modes`, decoder as of `fdfb7df`, 18 Dec 2026):**
 
 | Sample | route line | `calls.tsv` md5 | BED md5 | segments | density |
 |---|---|---|---|---|---|
@@ -340,7 +346,7 @@ the one-file-per-sample BED as the script writes it (header of chr01, then chr01
 | test_F235xDVIT2027xY52212315_F2 / sim00002 | `disj=0.7583 p90=0.196 hybrid=True in_panel=True` | `183660ab2e02b8e25f351d144a863b27` | `8d5f326f682ad6e6e46de182e0d94490` | 43 | 9.5 rows/Mb |
 
 The earlier rows above were re-run on 18 Dec with `run_grits_grape.sh` from this package on GRITS
-`local/peel-wholechrom` (modes `grape61` on GPU, `maize_best25` / `maize_parents` on CPU, 2 threads): every
+`grape-decode-modes` (= our `local/peel-wholechrom`; modes `grape61` on GPU, `maize_best25` / `maize_parents` on CPU, 2 threads): every
 `reads.npy` md5, route line, BED md5 and segment count listed above was reproduced exactly (measured). The new-default
 calls of both samples are byte-identical to those of our 17-Dec decode comparison (same settings), and unchanged
 after `xo_gap` was taken out of the default (re-run 18 Dec). On a real skim sample `grape_decode.py --decode

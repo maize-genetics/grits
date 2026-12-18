@@ -4,7 +4,7 @@ Writes OUT_DIR/calls.tsv (one row per original read-matrix row), bed/<sample>_<c
 
 Without options: exactly the earlier decode (512-row windows, preset placedfix_hetdel_hs_peel incl. its peel pass,
 route=True, knockout="homoroute", batch 64). The options below are the grape settings of 18 Dec 2026; they need the
-GRITS code of branch local/peel-wholechrom (decode="wholechrom" with peel removed, hap_decode factor, xo_gap):
+GRITS code of branch grape-decode-modes (decode="wholechrom" with peel removed, hap_decode factor, xo_gap):
   --decode wholechrom          one Viterbi path per chromosome instead of independent 512-row windows
   --no-peel                    drop the preset's peel second pass (everything else in the preset unchanged)
   --factorised                 exact factorised pair decode (hap_decode mode "factor"; same calls, faster)
