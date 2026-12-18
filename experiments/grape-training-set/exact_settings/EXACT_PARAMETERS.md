@@ -1,14 +1,84 @@
 # GRITS on grape: the exact parameters we use, reads to BED
 
-Written 16 December 2026. Covers the 61-haplotype Vitis panel (reference PN40024-T2T) and amplicon (rhAmpSeq)
-samples. Everything here was run and checked on our side; numbers are labelled **measured** or **inferred**.
+Written 16 December 2026, updated 18 December 2026 (new grape model and decode settings: section R, read it
+first). Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
+(skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
+**inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
 
 Placeholders: `<ropebwt3>` the ropebwt3-phg binary, `<index_dir>` the Vitis_subset_index folder, `<grits_repo>` a GRITS
-checkout, `<helper_dir>` the folder with `grape_prepare.py` and `grape_decode.py`, `<grape_checkpoint>` /
-`<maize_checkpoint>` the model files, `<reads>` one sample's reads, `<aln>` an alignment output folder, `<run>` a
+checkout, `<helper_dir>` the folder with `grape_prepare.py` and `grape_decode.py`, `<grape_v2wgs_checkpoint>` (new, recommended) /
+`<grape_checkpoint>` (earlier amplicon-only grape model) / `<maize_checkpoint>` the model files, `<reads>` one sample's reads, `<aln>` an alignment output folder, `<run>` a
 decode folder (its last path component must be the sample name: BED files are named after it).
 
-A ready-made script, `run_grits_grape.sh` (beside this file), does all of it for one sample with either model.
+A ready-made script, `run_grits_grape.sh` (beside this file), does all of it for one sample with any model / mode.
+
+---
+
+## R. Recommended settings for grape (18 December 2026)
+
+**Use from now on, for amplicon and whole-genome samples alike** (script: `MODEL=grape61_v2wgs`, the default):
+
+| What | Setting |
+|---|---|
+| model | `grape-v2wgs-stage2/last.ckpt` (sha256 `ff088234fe4861162fa9cb1e2b6ec59fdd4117d0ef84e325e4a51405b757defd`), trained on simulated grape amplicon **and** whole-genome reads. Location: `<grape_v2wgs_checkpoint>` (shared model folder, `grape-v2wgs-stage2/`) |
+| alignment | unchanged (section 3) |
+| founders offered | all 61, plain sorted order (unchanged, section 4) |
+| decode | whole chromosome (`decode="wholechrom"`, one path per chromosome), **peel second pass off**, exact factorised pair decode (`hap_decode=dict(mode="factor")`), batch 64; everything else in preset `placedfix_hetdel_hs_peel` unchanged (route, homoroute, del_rho, router threshold, hap_switch) |
+| whole-genome samples only | distance-aware switch cost `xo_gap=77563` (bp). Not a tuning knob: it is the amplicon row spacing at which the model's per-row switch rate was fitted; the sample's own row positions supply the rest |
+| amplicon vs whole-genome | chosen automatically from the sample's own called-row density: **>= 50 rows per Mb = whole-genome**. Measured: amplicon inputs 2.6-22.6 rows/Mb (242 inputs), whole-genome 239 rows/Mb at 0.2x and 1,400-7,600 at 1-3x. Override: `DATA_TYPE=amplicon` or `DATA_TYPE=wgs` |
+
+`grape_decode.py` call: `python -I <helper_dir>/grape_decode.py <grits_repo> <grape_v2wgs_checkpoint> <run> --decode wholechrom --no-peel --factorised --batch 64 --xo-gap 77563 --xo-gap-min-rows-per-mb 50`
+(the last two options add `xo_gap` only when the sample has at least 50 called rows per Mb; `decode_summary.txt`
+line 2 says what was applied).
+
+**This needs newer GRITS code.** The new decode options (whole-chromosome decode with the factorised decoder, peel
+off, `xo_gap`) need GRITS branch `local/peel-wholechrom`, commit `fdfb7df` or later (decoder code; stacked on `local/grape-training-set`
+`7383408`). **That branch is not pushed to GitHub yet** (nor is `local/grape-training-set`); until it is, a
+colleague cannot run the recommended default from a public checkout: ask us for the code. On `develop` the new
+options are missing and the decode stops with an error; without the options `develop` runs the earlier decode
+(modes `grape61` / `maize_*`, section 1). With the options off, `local/peel-wholechrom` reproduces the earlier
+calls byte for byte (section 8, re-checked 18 Dec).
+
+**Why** (all measured, decode comparison of 17 Dec, grape-v2wgs, same inputs in every arm):
+
+- Peel hurts on amplicon data: false founder changes per progeny (> 1 Mb from any true one) **76 without peel vs
+  201 with peel** (simulated family with an out-of-panel father, HP1) and **3.2 vs 8.6** (in-panel father,
+  Y52212315); in-panel simulated individuals: changes per chromosome per parent 0.76 without vs 1.15 with peel
+  (0.92 true), by-name accuracy 94.9% vs 94.1%.
+- Real progeny F2-35 x DVIT2027 (32 libraries, all 61 offered): **0.75 changes per chromosome per parent without
+  peel vs 0.88 with peel; ~0.74 expected**.
+- Whole-genome, simulated test individuals (220, 0.1-4x): accuracy by name **90.3% whole chromosome vs 86.4%
+  window + peel** (the earlier default), changes per chromosome per parent 24.0 vs 35.8 (1.28 true). On real deep
+  vine F05 (two disjoint read halves) whole chromosome without peel is the most reproducible arm at every depth
+  (e.g. 4x: 63.7% vs 54.0% of grid points name the same accession pair).
+- `xo_gap` on whole-genome data: switches -24 to -29%, accuracy +0.1 to +0.3 points (measured with the window
+  decode). **Whole chromosome + `xo_gap` together has not been scored against simulated truth**, and on the one
+  real skim sample we ran both ways (skim C03, full depth, standard alignment) it did not reduce changes: 887 vs 854 per chromosome
+  without `xo_gap`, 92.1% of rows the same pair (measured 18 Dec). Treat `xo_gap` with the whole-chromosome decode
+  as provisional; `DATA_TYPE=amplicon` turns it off.
+- On amplicon data whole chromosome = window in practice (an amplicon chromosome is a few hundred rows,
+  about one window).
+- Speed: factorised decode gives identical calls (0 differing of 9.0 million rows tested) and is faster: amplicon
+  sample 0.4-0.6 s vs 2.8-3.5 s per decode (window + peel, full lattice); a whole-genome sample decoded alone in
+  whole-chromosome mode was not faster in the 17-Dec tests. Script run times on 18 Dec (GPU, alignment excluded;
+  model loading, preparation and decode): amplicon sample 48-49 s with the new default vs 49-51 s with mode
+  `grape61`; real skim sample C03 (3.77 million rows) 188 s, where the 17-Dec evaluation's full-lattice
+  whole-chromosome decode alone took 718 s (measured; shared GPU, so +-2x).
+- The new model matches the amplicon-only model on amplicon data (simulated test split 94.13% vs 94.07% by name)
+  and fragments whole-genome data 4-7x less on real skim samples.
+
+**Trade-off we accept:** with peel the whole-chromosome decode scores +1.2 points better by name on simulated
+whole-genome data (91.5% vs 90.3%), but on real F05 its extra changes are not reproduced by the other read half
+(-2.8 to -5 points agreement). "Whole chromosome, no peel" is the only setting that is never worst.
+
+**What changed versus the results we sent before 18 Dec:** those used the amplicon-only model `grape-v1-stage2`
+(or the maize model) with the window + peel decode (modes `grape61`, `maize_best25`, `maize_parents`). They
+remain reproducible exactly: the script keeps those modes unchanged and section 8 lists their checksums.
+
+**Known limits:** the new model still over-calls founder changes on whole-genome data (20-40 per chromosome per
+parent against ~1.3 true on simulated data; changes still rise with depth on real samples); it was trained on
+whole-genome depths up to 4x. Do **not** use the whole-chromosome decode with the older amplicon-only model on
+whole-genome data (it makes that model worse, -4 to -7 points by name).
 
 ---
 
@@ -51,11 +121,12 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 | Item | Version we used | Notes |
 |---|---|---|
 | ropebwt3-phg | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
-| GRITS | branch `local/grape-training-set`, commit `01b30dd` (16 Dec 2026), forked from `develop` at `c45d807` | The decode path (`train_diploid_indel.py`) differs from `develop` only by options that are off by default (posterior, xo_gap, training row mask). Checked by result, not only by reading: maize-model decodes with this branch and with an older `develop`-based checkout (`52b5c57`) are byte-identical on 6 of 6 sample x mode tests. `ropebwt_npy_to_matrix.py` and `bed_io/bed.py` are the same as on `develop`. Inferred, not run: `develop` (`c45d807` or later) should give the same calls for both models, since the extra code is off by default; we did not decode on a plain `develop` checkout. |
+| GRITS, recommended default (section R) | branch `local/peel-wholechrom`, commit `fdfb7df` (17 Dec 2026; decoder code, any later commit of the branch has the same decoder), stacked on `local/grape-training-set` `7383408` | **Not pushed** (local branch; ask us). Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
+| GRITS, earlier modes | branch `local/grape-training-set`, commit `01b30dd` (16 Dec 2026), forked from `develop` at `c45d807` | The decode path (`train_diploid_indel.py`) differs from `develop` only by options that are off by default (posterior, xo_gap, training row mask). Checked by result, not only by reading: maize-model decodes with this branch and with an older `develop`-based checkout (`52b5c57`) are byte-identical on 6 of 6 sample x mode tests. `ropebwt_npy_to_matrix.py` and `bed_io/bed.py` are the same as on `develop`. Inferred, not run: `develop` (`c45d807` or later) should give the same calls for both models, since the extra code is off by default; we did not decode on a plain `develop` checkout. |
 | Python | 3.10.18 | |
 | torch | 2.12.1+cu130 (CUDA 13.0) | |
 | lightning | 2.5.2 | numpy 2.2.6, pandas 2.3.1 |
-| GPU | NVIDIA H200 NVL, driver 595.112.13 | grape-model decodes on GPU, maize-model decodes on CPU (see section 7) |
+| GPU | NVIDIA H200 NVL, driver 595.112.13 | grape-model decodes (both grape models) on GPU, maize-model decodes on CPU (see section 7) |
 
 ## 2. Index and lift
 
@@ -125,7 +196,7 @@ ending at the last row, each overlap split at its middle. Only original rows are
 
 | Model / mode | grape_prepare.py arguments | `--num-parents` below |
 |---|---|---|
-| grape model, all 61 | `--only <all 61 names, comma-separated, plain C-locale sorted order>` (the list is at the end of this file; order matters: it fixes the column order) | 61 |
+| grape models (`grape61_v2wgs`, `grape61`), all 61 | `--only <all 61 names, comma-separated, plain C-locale sorted order>` (the list is at the end of this file; order matters: it fixes the column order) | 61 |
 | maize model, parents unknown | `--select chrom` (= keep the reference + the 24 haplotypes with most MATCH rows, chosen per chromosome; `--keep 25` default) | 25 |
 | maize model, parents known | `--only <parent haplotypes>` in the order you list them; ours: `Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2` (+ `,Hybrd-Y52212315-hap1,Hybrd-Y52212315-hap2` for the Y52212315 family) | number listed (4 or 6) |
 
@@ -143,11 +214,25 @@ the read-count block the model uses. Both are required for these checkpoints.
 ## 5. Step 3: decode (`grape_decode.py`)
 
 ```
-python -I <helper_dir>/grape_decode.py <grits_repo> <checkpoint> <run> [<run2> ...]
+python -I <helper_dir>/grape_decode.py <grits_repo> <checkpoint> <run> [<run2> ...] [options]
 ```
 
-What it calls (no options to set):
+Without options (modes `grape61`, `maize_best25`, `maize_parents`; the earlier decode) it calls:
 `infer_real_founder_pairs(model, data, K, device, batch_size=64, route=True, row_bin=<contig,bin>, knockout="homoroute", preset="placedfix_hetdel_hs_peel")`.
+
+Options (recommended grape default, section R; need GRITS `local/peel-wholechrom`):
+
+| Option | What it does | Default | `grape61_v2wgs` |
+|---|---|---|---|
+| `--decode wholechrom` | one Viterbi path per chromosome over its windows laid end to end (`decode="wholechrom"`, rows a window does not own left out) instead of independent 512-row windows | `window` | `wholechrom` |
+| `--no-peel` | drop the preset's peel second pass; the rest of the preset (del_rho 0.1, router threshold 0.25, hap_switch levels) is passed unchanged | peel on | on (= no peel) |
+| `--factorised` | exact factorised pair decode, `hap_decode=dict(mode="factor")`: identical calls to the full pair lattice, faster | off | on |
+| `--xo-gap G` | distance-aware switch cost `xo_gap=G` bp: per-row switch hazard scaled by the row's bp gap / G; the preset's density levels are then taken at 1e6/G rows per Mb | off | 77563 (whole-genome only) |
+| `--xo-gap-min-rows-per-mb D` | apply `--xo-gap` only to samples with at least D called rows per Mb (called rows / summed first-to-last span per chromosome); 0 = always | 0 | 50 (`DATA_TYPE=auto`); `DATA_TYPE=wgs` passes `--xo-gap` without it, `DATA_TYPE=amplicon` passes neither |
+| `--batch B` | windows per encoder batch | 64 | 64 (`DECODE_BATCH`); another value can change a small share of calls (floating point), so keep 64 to match our checksums |
+
+With any option given, `decode_summary.txt` line 2 records the settings, the sample's rows per Mb and whether
+`xo_gap` was applied.
 With the maize model (K=25) a smaller founder set (parents only) is padded with empty "null" founders up to 25.
 Outputs: `calls.tsv` (one call per read-matrix row), `map_calls.tsv`, `decode_summary.txt` (route line),
 `decode.log`, and `bed/<sample>_<chrom>_imputed.bed`, written by `output_collapse_bed(..., fill_switch_gaps=True)`:
@@ -162,7 +247,8 @@ Checkpoints:
 | Model | File | sha256 | Where |
 |---|---|---|---|
 | maize (released) | `v6cfullfe-stage2B/last.ckpt` | `8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb` | GitHub release tag `model-v6cfullfe-stage2B` on maize-genetics/grits |
-| grape (experimental, unreleased) | `grape-v1-stage2/last.ckpt` | `fbf64d1719a1907c19ccc2cb97adb8d3833f8e443a8ef5cc98567feb6277e65d` | from us on request; K=61, trained on simulated grape amplicon data only |
+| grape, **recommended** (experimental, unreleased) | `grape-v2wgs-stage2/last.ckpt` | `ff088234fe4861162fa9cb1e2b6ec59fdd4117d0ef84e325e4a51405b757defd` | `<grape_v2wgs_checkpoint>`: our shared model folder, `grape-v2wgs-stage2/` (with a README); K=61, trained on simulated grape amplicon + whole-genome data |
+| grape, earlier (experimental, unreleased) | `grape-v1-stage2/last.ckpt` | `fbf64d1719a1907c19ccc2cb97adb8d3833f8e443a8ef5cc98567feb6277e65d` | from us on request; K=61, trained on simulated grape amplicon data only; mode `grape61` |
 
 To make one BED per sample: header of chr01, then the data lines of chr01..chr19 in order (the script does this).
 
@@ -214,7 +300,12 @@ no-filter run (medians per sample).
 - **CPU vs GPU decode:** ties in the decoder are broken by tiny floating-point differences, so a CPU and a GPU decode
   of the same input differ at a small share of rows (2.3% on a real sample earlier; 0.02% of rows (1 of 4,614), BED md5 differs on sim00002 with the
   grape model, measured). Same device and same code reproduce byte for byte (all of section 6 did). Our reference:
-  grape model on GPU (H200), maize model on CPU with 2 threads.
+  grape models on GPU (H200), maize model on CPU with 2 threads. This holds for the new default too: its
+  checksums (section 8) are GPU decodes; a CPU decode is expected to differ at a small share of rows (inferred, not
+  re-measured for grape-v2wgs). The factorised decoder itself does not change calls (byte-identical to the full
+  pair lattice on 9.0 million rows, GPU, measured 17 Dec).
+- **Window batch (`--batch`, new default only):** 32 vs 64 vs 128 vs 256 windows per batch gave different calls.tsv
+  md5s on a whole-genome sample (floating point in the encoder; measured). Keep 64.
 - **Founder select-down depends on the input:** with the maize model and `--select chrom`, the 24 haplotypes
   offered besides the reference are the ones with most MATCH rows in that sample, so any change in the read matrix
   can change which founders are offered and therefore the calls. `--only` (grape model, parents-only) is fixed.
@@ -223,7 +314,11 @@ no-filter run (medians per sample).
   calls).
 - **Decode batching:** decoding several samples in one `grape_decode.py` call gives the same result as one at a time
   (our 40-sample batch equals the one-sample script run, measured).
-- **Code version:** GRITS branches differ only by default-off options for this path (section 1).
+- **Code version:** GRITS branches differ only by default-off options for this path (section 1). The new default
+  needs `local/peel-wholechrom` (not pushed).
+- **Amplicon vs whole-genome switch (new default):** decided from the sample's row density (threshold 50 rows/Mb).
+  A sample near the threshold (whole-genome below ~0.05x, inferred) could fall on either side; set `DATA_TYPE`
+  explicitly then.
 
 
 ## 8. Checksums to confirm you reproduce us
@@ -242,6 +337,21 @@ the one-file-per-sample BED as the script writes it (header of chr01, then chr01
 | | grape, all 61 (GPU): route, `calls.tsv` md5, BED md5, segments | `disj=0.7583 p90=0.196 hybrid=True in_panel=True`, `45cde3b71761cd228664b355b773ff63`, `cf64e3cccb4e74c73c3d84539a28aca0`, 56 |
 | | maize best 25 (CPU): route, BED md5, segments | `disj=0.6523 p90=0.359 hybrid=True in_panel=True`, `56e9d5b785c572086804e3bf7a124d6a`, 39 |
 | | maize parents (6 haplotypes, CPU): route, BED md5, segments | `disj=0.4858 p90=0.147 hybrid=True in_panel=True`, `cdb4735fb58c9aab6edac3b08e6a1eeb`, 37 |
+
+**Recommended default (`MODEL=grape61_v2wgs`, section R; GPU, H200; GRITS `local/peel-wholechrom` `fdfb7df`, 18 Dec 2026):**
+
+| Sample | route line | `calls.tsv` md5 | BED md5 | segments | applied |
+|---|---|---|---|---|---|
+| test_F235xDVIT2027xHP1_F2 / sim00001 | `disj=0.6345 p90=0.532 hybrid=True in_panel=False` | `b722cce29c8f8cc5166a2d15c89e5dde` | `57a8f2cfd2764a1196c9d1ca1327d0ce` | 182 | 15.2 rows/Mb, no `xo_gap` |
+| test_F235xDVIT2027xY52212315_F2 / sim00002 | `disj=0.7583 p90=0.196 hybrid=True in_panel=True` | `183660ab2e02b8e25f351d144a863b27` | `8d5f326f682ad6e6e46de182e0d94490` | 43 | 9.5 rows/Mb, no `xo_gap` |
+
+The earlier rows above were re-run on 18 Dec with `run_grits_grape.sh` from this package on GRITS
+`local/peel-wholechrom` (modes `grape61` on GPU, `maize_best25` / `maize_parents` on CPU, 2 threads): every
+`reads.npy` md5, route line, BED md5 and segment count listed above was reproduced exactly (measured). The new-default
+calls of both samples are byte-identical to those of our 17-Dec decode comparison (same settings). On a real skim
+sample (C03) `grape_decode.py --decode wholechrom --no-peel --factorised` on the evaluation's own prepared input
+gives `calls.tsv` byte-identical to the evaluation's whole-chromosome decode (full pair lattice); through the
+script (different founder column order) 99.80% of rows agree without `xo_gap`.
 
 How to check: `md5sum <aln>/reads.npy` (must match whatever your thread count), then the route line in
 `decode_summary.txt` and the BED md5. If `reads.npy` matches but the BED does not, compare on the same device type
