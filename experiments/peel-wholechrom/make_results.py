@@ -84,8 +84,6 @@ for m in ("v2wgs", "v1"):
                         acc_identical=iy.hap_ibd.mean() if len(iy) else np.nan,
                         changes_called=((y.swa + y.swb) / 2).mean(), changes_true=y.true_sw.mean(),
                         note="changes per chromosome per parent (called: within the cross; true: label pair changes)")
-    for part in sorted((runs / m / "wgs").glob("part*")):
-        pass
     sc = []
     for a in ARMS:
         fs = list((runs / m / "wgs").glob(f"part*/{a}/scores.tsv"))
@@ -93,6 +91,8 @@ for m in ("v2wgs", "v1"):
             x = pd.concat([pd.read_csv(f, sep="\t") for f in fs]); x["arm"] = a; sc.append(x)
     if sc:
         x = pd.concat(sc)
+        common = set.intersection(*[set(g["sample"]) for _, g in x.groupby("arm")])
+        x = x[x["sample"].isin(common)]                  # the same individuals in every arm
         x["bin"] = pd.cut(x.depth, [0, 0.3, 1.0, 10], labels=["0.1-0.3x", "0.3-1x", "1-4x"])
         x["panel"] = np.where(x.diverged.fillna("") != "", "diverged", "in-panel")
         for (a, b, p), g in x.groupby(["arm", "bin", "panel"], observed=True):
