@@ -56,12 +56,13 @@ cd grits && pixi install                   # default env; its torch already supp
 ```
 
 **3. Get the model, and get or build an index:**
-- the model checkpoint `v6cfullfe-stage2B/last.ckpt` (23 MB; it can't be rebuilt), from the
-  [model release](https://github.com/maize-genetics/grits/releases/tag/model-v6cfullfe-stage2B):
+- the model checkpoint `v6cfullfe-stage2B.last.ckpt` (23 MB; it can't be rebuilt), from the
+  [model release](https://github.com/maize-genetics/grits/releases/tag/model-v6cfullfe-stage2B),
+  into a directory beside (not inside) the clone, staying in `grits/`:
   ```bash
-  mkdir -p models/v6cfullfe-stage2B && cd models/v6cfullfe-stage2B
-  curl -L -o last.ckpt https://github.com/maize-genetics/grits/releases/download/model-v6cfullfe-stage2B/v6cfullfe-stage2B.last.ckpt
-  echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  last.ckpt" | sha256sum -c
+  mkdir -p ../grits-model
+  curl -fL -o ../grits-model/v6cfullfe-stage2B.last.ckpt https://github.com/maize-genetics/grits/releases/download/model-v6cfullfe-stage2B/v6cfullfe-stage2B.last.ckpt
+  echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  ../grits-model/v6cfullfe-stage2B.last.ckpt" | sha256sum -c   # must end with: OK
   ```
 - maize: the lab's v2 25-founder FM-index (`.fmd` + `.fmd.ssa` + `.fmd.len.gz`), then build the lift (~4 min):
   `ropebwt3 lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa`
@@ -88,7 +89,7 @@ export GRITS_ROPEBWT3=/path/to/ropebwt3-phg/ropebwt3
 export GRITS_INDEX=/path/to/maizeFastaIndex_SampleContig_v2.fmd
 export GRITS_LIFT=/path/to/k50_s200.lift
 export GRITS_REF_PREFIX=B73                  # your reference assembly's name (RefName above) for other panels
-export GRITS_CKPT=/path/to/v6cfullfe-stage2B/last.ckpt
+export GRITS_CKPT=$(cd ../grits-model && pwd)/v6cfullfe-stage2B.last.ckpt
 export GRITS_PYTHON_ENV=$PWD/.pixi/envs/default
 S=.claude/skills/grits-run-sample/scripts
 $S/check_setup.sh                            # must end with "All required resources found."

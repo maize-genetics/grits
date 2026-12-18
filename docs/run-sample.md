@@ -28,7 +28,7 @@ S=/path/to/grits/.claude/skills/grits-run-sample/scripts
 | FM-index of the founder assemblies | `GRITS_INDEX` | `.fmd`, with `.fmd.ssa` and `.fmd.len.gz` beside it (~8 GB for maize). For maize, copy the lab's v2 25-founder index; for anything else, build one (section 2). |
 | Reference assembly name | `GRITS_REF_PREFIX` | the assembly the lift and BED coordinates are relative to. Default `B73`. |
 | Lift | `GRITS_LIFT` | ask the lab for its copy, or build it from the index (section 2), ~4 min, 10 GB RAM. It must be `-k 50 -s 200`. |
-| Model checkpoint | `GRITS_CKPT` | `v6cfullfe-stage2B/last.ckpt` (23 MB). Download it as shown under "Download the model checkpoint" below; it can't be rebuilt from the assemblies. |
+| Model checkpoint | `GRITS_CKPT` | `v6cfullfe-stage2B.last.ckpt` (23 MB). Download it as shown under "Download the model checkpoint" below; it can't be rebuilt from the assemblies. |
 | Python | `GRITS_PY`, `GRITS_LD` | torch, pytorch_lightning, numpy, pandas. Use the repo's default pixi env: `pixi install` (on Linux its torch build already supports CUDA GPUs). The `gpu` env is not needed and currently fails to build `mamba-ssm`. |
 | GPU | — | ~30 GB free for a 1x sample; less at 0.1x. CPU works but is slow. |
 | CPU / RAM | — | Alignment uses 10-14 GB RAM. |
@@ -40,22 +40,24 @@ Oh43, Oh7B, P39, Tzi8. For other panels see [Other species and panels](#other-sp
 ### Download the model checkpoint
 
 The checkpoint is a release asset on the GRITS repository ([release page](https://github.com/maize-genetics/grits/releases/tag/model-v6cfullfe-stage2B)), not a file in the
-repository, so `git clone` does not fetch it. Download it once, anywhere you like:
+repository, so `git clone` does not fetch it. Download it once, into any directory outside your `grits` clone
+(so it does not show up as an untracked file):
 
 ```bash
-mkdir -p models/v6cfullfe-stage2B && cd models/v6cfullfe-stage2B
-curl -L -o last.ckpt https://github.com/maize-genetics/grits/releases/download/model-v6cfullfe-stage2B/v6cfullfe-stage2B.last.ckpt
-echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  last.ckpt" | sha256sum -c      # must print: last.ckpt: OK
-export GRITS_CKPT=$PWD/last.ckpt
+M=/path/to/models        # any directory outside the grits clone
+mkdir -p $M
+curl -fL -o $M/v6cfullfe-stage2B.last.ckpt https://github.com/maize-genetics/grits/releases/download/model-v6cfullfe-stage2B/v6cfullfe-stage2B.last.ckpt
+echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  $M/v6cfullfe-stage2B.last.ckpt" | sha256sum -c      # must end with: OK
+export GRITS_CKPT=$M/v6cfullfe-stage2B.last.ckpt
 ```
 
-- No `curl`? `wget -O last.ckpt <same URL>` does the same, and with the GitHub CLI:
-  `gh release download model-v6cfullfe-stage2B --repo maize-genetics/grits` (then rename
-  `v6cfullfe-stage2B.last.ckpt` to `last.ckpt`).
-- The file is 23 MB (22,816,943 bytes). A much smaller file is usually an error page: check the URL and
-  that `curl` has `-L` (the download redirects).
+- No `curl`? `wget -O $M/v6cfullfe-stage2B.last.ckpt <same URL>` does the same. With the GitHub CLI,
+  `gh release download model-v6cfullfe-stage2B --repo maize-genetics/grits --dir $M` also fetches the
+  checksum file; check it with `(cd $M && sha256sum -c v6cfullfe-stage2B.last.ckpt.sha256)`.
+- The file name does not matter to the scripts; `GRITS_CKPT` just has to point at the file.
+- The file is 23 MB (22,816,943 bytes). `curl -f` stops with an error instead of saving an error page; if
+  you have a much smaller file, check the URL and that `curl` has `-L` (the download redirects).
 - If `sha256sum -c` does not print `OK`, delete the file and download again; do not run with it.
-- On the lab's server a copy is already at `/workdir/shared_files/grits_model/v6cfullfe-stage2B/last.ckpt`.
 - Put the `export GRITS_CKPT=...` line in your copy of `grits.env` (section 3) so later sessions find it.
 
 ## 2. Build an index and lift (skip for maize if you have the lab's index)
@@ -99,7 +101,7 @@ export GRITS_ROPEBWT3=/path/to/ropebwt3-phg/ropebwt3
 export GRITS_INDEX=/path/to/maizeFastaIndex_SampleContig_v2.fmd
 export GRITS_LIFT=/path/to/k50_s200.lift
 export GRITS_REF_PREFIX=B73                          # the reference assembly's name in the index
-export GRITS_CKPT=/path/to/v6cfullfe-stage2B/last.ckpt
+export GRITS_CKPT=/path/to/models/v6cfullfe-stage2B.last.ckpt
 export GRITS_PYTHON_ENV=/path/to/grits/.pixi/envs/default  # or set GRITS_PY to a python binary
 
 $S/check_setup.sh        # add --vcf to also check the VCF-step resources
@@ -208,4 +210,4 @@ Then try a simulated F1 of two assemblies.
 | `GLIBCXX ... not found` | run with `LD_LIBRARY_PATH=$GRITS_LD` |
 | `window count does not match` | re-run `align_sample.sh` into a fresh directory |
 | Permission denied on the index, lift or checkpoint | ask the lab to make them readable, or copy them |
-| `check_setup.sh` reports the checkpoint missing (`v6cfullfe-stage2B/last.ckpt`) | download it (section 1, "Download the model checkpoint") and set `GRITS_CKPT` to the file |
+| `check_setup.sh` prints `not set: ... GRITS_CKPT` or `checkpoint missing: <path>` | download it (section 1, "Download the model checkpoint") and set `GRITS_CKPT` to the file |
