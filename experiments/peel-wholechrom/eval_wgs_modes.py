@@ -1,4 +1,5 @@
-"""Simulated whole-genome test individuals, four decode-mode arms (win, winpeel, wc, wcpeel; see decode_modes.py).
+"""Simulated whole-genome test individuals, four decode-mode arms (win, winpeel, wc, wcpeel; see decode_modes.py),
+plus wcgap = wc with the distance-aware switch cost xo_gap=--xo-gap bp (default 77563).
 
 Copy of grape-wgs-sim/eval_wgs.py (branch local/grape-wgs-sim, commit 94818f9) for --source chroms, with scoring
 unchanged, the model loaded once, each individual encoded once and decoded in every arm:
@@ -95,6 +96,7 @@ def main():
     ap.add_argument("out"); ap.add_argument("inds", nargs="+")
     ap.add_argument("--ckpt", required=True); ap.add_argument("--repo", required=True)
     ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--xo-gap", type=float, default=77563.0, help="xo_gap (bp) of the wcgap arm")
     ap.add_argument("--save-calls", action="store_true", help="also write <arm>/<sample>.calls.npz (lo, hi, use)")
     ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
     ap.add_argument("--pool", type=int, default=1, help="with --hapfactor: decode the whole-chromosome arms of this "
@@ -116,15 +118,17 @@ def main():
         if f.exists():
             x = pd.read_csv(f, sep="\t", keep_default_na=False)
             rows[arm] = x.to_dict("records"); done[arm] = set(x["sample"])
-    pooled = [x for x in arms if x in ("wc", "wcpeel") and a.hapfactor and a.pool > 1]
+    pooled = [x for x in arms if x in ("wc", "wcpeel", "wcgap") and a.hapfactor and a.pool > 1]
 
     def kwargs(arm, row_bin, use):
         kw = dict(device=dev, batch_size=a.batch, route=True, row_bin=row_bin, knockout="homoroute")
         pr = dict(INFERENCE_PRESETS["placedfix_hetdel_hs_peel"])
-        if arm in ("win", "wc"):
+        if arm in ("win", "wc", "wcgap"):
             pr.pop("peel")
-        if arm in ("wc", "wcpeel"):
+        if arm in ("wc", "wcpeel", "wcgap"):
             kw.update(decode="wholechrom", own=use)
+        if arm == "wcgap":
+            kw["xo_gap"] = a.xo_gap
         kw.update(pr)
         if a.hapfactor:
             kw["hap_decode"] = dict(mode="factor")

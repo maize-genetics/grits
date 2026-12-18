@@ -9,8 +9,7 @@ GRITS code of branch local/peel-wholechrom (decode="wholechrom" with peel remove
   --no-peel                    drop the preset's peel second pass (everything else in the preset unchanged)
   --factorised                 exact factorised pair decode (hap_decode mode "factor"; same calls, faster)
   --xo-gap G                   distance-aware switch cost: the model's per-row switch hazard is scaled by gap/G bp
-  --xo-gap-min-rows-per-mb D   apply --xo-gap only to samples with at least D called rows per Mb (whole-genome);
-                               sparser samples (amplicon) are decoded without it. 0 = every sample.
+                               (optional, off in the recommended settings)
   --batch B                    windows per encoder batch (default 64; another value can change a few calls)"""
 import argparse, contextlib, io, sys
 from pathlib import Path
@@ -21,7 +20,6 @@ ap.add_argument("--decode", choices=["window", "wholechrom"], default="window")
 ap.add_argument("--no-peel", action="store_true")
 ap.add_argument("--factorised", action="store_true")
 ap.add_argument("--xo-gap", type=float, default=None)
-ap.add_argument("--xo-gap-min-rows-per-mb", type=float, default=0.0)
 ap.add_argument("--batch", type=int, default=64)
 a = ap.parse_args()
 REPO, CKPT = Path(a.repo), a.ckpt
@@ -66,14 +64,12 @@ for d in map(Path, a.dirs):
         if a.factorised:
             kw["hap_decode"] = dict(mode="factor")
         dens = called_rows_per_mb(m)
-        gap = a.xo_gap if (a.xo_gap is not None and dens >= a.xo_gap_min_rows_per_mb) else None
-        if gap is not None:
-            kw["xo_gap"] = gap
+        if a.xo_gap is not None:
+            kw["xo_gap"] = a.xo_gap
         setting = (f"decode: {a.decode}, peel {'off' if a.no_peel else 'on'}, "
                    f"{'factorised' if a.factorised else 'full pair lattice'}, batch {a.batch}; "
                    f"{dens:.1f} called rows/Mb -> "
-                   + (f"distance-aware switch cost xo_gap={gap:.0f} bp" if gap is not None else "no xo_gap")
-                   + (f" (threshold {a.xo_gap_min_rows_per_mb:g} rows/Mb)" if a.xo_gap is not None else ""))
+                   + (f"distance-aware switch cost xo_gap={a.xo_gap:.0f} bp" if a.xo_gap is not None else "no xo_gap"))
     else:
         kw = dict(device=dev, batch_size=64, route=True, row_bin=row_bin, knockout="homoroute", preset=PRESET)
     log = io.StringIO()

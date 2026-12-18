@@ -6,7 +6,7 @@
 #
 # Steps: 1 ropebwt3 refmap (standard grape settings) -> 2 grape_prepare.py (founder selection, 512-row windows)
 #        -> 3 ropebwt_npy_to_matrix.py (model input) -> 4 grape_decode.py (decode, preset placedfix_hetdel_hs_peel;
-#        default mode grape61_v2wgs: whole-chromosome decode, no peel, factorised, xo_gap for whole-genome samples)
+#        default mode grape61_v2wgs: whole-chromosome decode, no peel, factorised; amplicon and whole-genome alike)
 #        -> 5 one BED per sample (chr01..chr19 concatenated)
 # The default mode needs GRITS branch local/peel-wholechrom (see EXACT_PARAMETERS.md); the other modes run on
 # local/grape-training-set too and reproduce the results sent before 18 Dec 2026.
@@ -23,9 +23,6 @@ MODEL=${MODEL:-grape61_v2wgs}            # grape61_v2wgs = RECOMMENDED (18 Dec 2
                                          # maize_parents = maize model, only the haplotypes listed in PARENTS
 PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated haplotype names, e.g.
                                          # Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2
-DATA_TYPE=${DATA_TYPE:-auto}             # grape61_v2wgs only: auto | amplicon | wgs. auto = whole-genome if the sample has
-                                         # at least WGS_MIN_ROWS_PER_MB called rows per Mb (adds the distance-aware switch cost)
-WGS_MIN_ROWS_PER_MB=${WGS_MIN_ROWS_PER_MB:-50}   # measured: amplicon 2.6-22.6 rows/Mb (242 inputs), whole-genome 239 (0.2x) and up
 # ---------------- software and data (edit) ----------------
 RB3=${RB3:-<ropebwt3>}                   # ropebwt3-phg binary (develop, commit ca21f5f or later; refmap code unchanged to 40f341d)
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
@@ -42,13 +39,14 @@ GPU_ID=${GPU_ID:-0}                      # which GPU when DEVICE=gpu
 CPU_THREADS=${CPU_THREADS:-2}            # torch threads for a CPU decode (our maize runs used 2)
 DECODE_BATCH=${DECODE_BATCH:-64}         # grape61_v2wgs: windows per encoder batch; 64 = our checksums (another value
                                          # can change a few calls; 128 is faster for window decodes, not needed here)
-XO_GAP_BP=77563                          # model constant, not a setting: amplicon row spacing the switch rate was fitted at
+XO_GAP_BP=${XO_GAP_BP:-}                 # grape61_v2wgs, OPTIONAL and OFF by default (empty): distance-aware switch cost.
+                                         # Set 77563 (the amplicon row spacing the model's switch rate was fitted at) to try
+                                         # it; it is then applied to every sample. Not recommended (EXACT_PARAMETERS.md, R)
 # ----------------------------------------------------------
 
 D=$OUT/$SAMPLE; A=$D/align; mkdir -p "$A"
 case $MODEL in grape61_v2wgs|grape61|maize_best25|maize_parents) ;;
   *) echo "MODEL must be grape61_v2wgs, grape61, maize_best25 or maize_parents" >&2; exit 2;; esac
-case $DATA_TYPE in auto|amplicon|wgs) ;; *) echo "DATA_TYPE must be auto, amplicon or wgs" >&2; exit 2;; esac
 [ "$DEVICE" = auto ] && { case $MODEL in grape61*) DEVICE=gpu;; *) DEVICE=cpu;; esac; }
 
 # 1. align (standard grape refmap settings; every option is explained in EXACT_PARAMETERS.md)
@@ -72,10 +70,7 @@ case $MODEL in
     if [ "$MODEL" = grape61_v2wgs ]; then
       CKPT=$GRAPE_V2_CKPT
       DEC_OPTS=(--decode wholechrom --no-peel --factorised --batch "$DECODE_BATCH")
-      case $DATA_TYPE in
-        auto) DEC_OPTS+=(--xo-gap "$XO_GAP_BP" --xo-gap-min-rows-per-mb "$WGS_MIN_ROWS_PER_MB") ;;
-        wgs)  DEC_OPTS+=(--xo-gap "$XO_GAP_BP") ;;
-      esac
+      if [ -n "$XO_GAP_BP" ]; then DEC_OPTS+=(--xo-gap "$XO_GAP_BP"); fi
     fi ;;
   maize_best25)
     "$PYTHON" -I "$HELPERS/grape_prepare.py" "$A" "$P" --select chrom > "$P.prep.log"      # --keep 25 --min-rows 64 --ref PN40024-T2T are the defaults

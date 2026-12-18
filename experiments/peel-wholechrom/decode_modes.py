@@ -5,6 +5,7 @@ preset "placedfix_hetdel_hs_peel"); the arms differ only in decode mode and the 
   winpeel  per-window Viterbi + peel (= the current default, = grape_decode.py)
   wc       decode="wholechrom" (one Viterbi per chromosome), preset without peel
   wcpeel   decode="wholechrom" + peel on the whole-chromosome lattice (peel_decode_wholechrom)
+  wcgap    wc + distance-aware switch cost xo_gap=--xo-gap bp (default 77563)
 All other settings (del_rho, router threshold, hap_switch levels, founders offered) are identical across arms.
 
   decode_modes.py REPO CKPT OUT_ROOT LIST [--arms win,winpeel,wc,wcpeel] [--map-calls] [--bed] [--batch 64]
@@ -19,6 +20,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("repo"); ap.add_argument("ckpt"); ap.add_argument("out"); ap.add_argument("list")
 ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--map-calls", action="store_true")
 ap.add_argument("--bed", action="store_true"); ap.add_argument("--batch", type=int, default=64)
+ap.add_argument("--xo-gap", type=float, default=77563.0, help="xo_gap (bp) of the wcgap arm")
 ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
 a = ap.parse_args()
 REPO = Path(a.repo); sys.path.insert(0, str(REPO)); sys.path.insert(0, str(REPO / "src"))
@@ -57,10 +59,12 @@ for tag, src in jobs:
     for arm in arms:
         kw = dict(device=dev, batch_size=a.batch, route=True, row_bin=row_bin, knockout="homoroute")
         pr = dict(INFERENCE_PRESETS[PRESET])
-        if arm in ("win", "wc"):
+        if arm in ("win", "wc", "wcgap"):
             pr.pop("peel")
-        if arm in ("wc", "wcpeel"):
+        if arm in ("wc", "wcpeel", "wcgap"):
             kw.update(decode="wholechrom", own=own)
+        if arm == "wcgap":
+            kw["xo_gap"] = a.xo_gap
         kw.update(pr)
         if a.hapfactor:
             kw["hap_decode"] = dict(mode="factor")
@@ -101,7 +105,7 @@ for tag, src in jobs:
                 rows = pd.DataFrame({"chrom": contig, "start": x.pos, "end": x.pos + 1, "parent1": x.parent1,
                                      "parent2": x.parent2, "row": np.arange(len(x))})
                 output_collapse_bed(rows, str(od / "bed" / f"{tag}_{contig}_imputed.bed"), fill_switch_gaps=True)
-        lines += [l.strip() for l in log.getvalue().splitlines() if l.strip().startswith(("peel:", "hap_switch:"))]
+        lines += [l.strip() for l in log.getvalue().splitlines() if l.strip().startswith(("peel:", "hap_switch:", "xo_gap:"))]
         lines.append(f"uncalled rows: {int((~ok).sum())}; windows {N}; arm {arm}; decode seconds {sec:.1f} on {dev}; "
                      f"peak GPU allocated {pa:.0f} MB")
         (od / "decode_summary.txt").write_text("\n".join(lines) + "\n")

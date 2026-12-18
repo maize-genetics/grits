@@ -24,15 +24,13 @@ A ready-made script, `run_grits_grape.sh` (beside this file), does all of it for
 | alignment | unchanged (section 3) |
 | founders offered | all 61, plain sorted order (unchanged, section 4) |
 | decode | whole chromosome (`decode="wholechrom"`, one path per chromosome), **peel second pass off**, exact factorised pair decode (`hap_decode=dict(mode="factor")`), batch 64; everything else in preset `placedfix_hetdel_hs_peel` unchanged (route, homoroute, del_rho, router threshold, hap_switch) |
-| whole-genome samples only | distance-aware switch cost `xo_gap=77563` (bp). Not a tuning knob: it is the amplicon row spacing at which the model's per-row switch rate was fitted; the sample's own row positions supply the rest |
-| amplicon vs whole-genome | chosen automatically from the sample's own called-row density: **>= 50 rows per Mb = whole-genome**. Measured: amplicon inputs 2.6-22.6 rows/Mb (242 inputs), whole-genome 239 rows/Mb at 0.2x and 1,400-7,600 at 1-3x. Override: `DATA_TYPE=amplicon` or `DATA_TYPE=wgs` |
+| amplicon vs whole-genome | **the same settings for both**; nothing to choose. `decode_summary.txt` line 2 records the sample's called rows per Mb (measured: amplicon inputs 2.6-22.6, whole-genome 239 at 0.2x and 1,400-7,600 at 1-3x) |
+| distance-aware switch cost `xo_gap` | **off** (optional: `XO_GAP_BP=77563` in the script, `--xo-gap 77563` in `grape_decode.py`; then applied to every sample). Not recommended, see "Why" |
 
-`grape_decode.py` call: `python -I <helper_dir>/grape_decode.py <grits_repo> <grape_v2wgs_checkpoint> <run> --decode wholechrom --no-peel --factorised --batch 64 --xo-gap 77563 --xo-gap-min-rows-per-mb 50`
-(the last two options add `xo_gap` only when the sample has at least 50 called rows per Mb; `decode_summary.txt`
-line 2 says what was applied).
+`grape_decode.py` call: `python -I <helper_dir>/grape_decode.py <grits_repo> <grape_v2wgs_checkpoint> <run> --decode wholechrom --no-peel --factorised --batch 64`
 
 **This needs newer GRITS code.** The new decode options (whole-chromosome decode with the factorised decoder, peel
-off, `xo_gap`) need GRITS branch `local/peel-wholechrom`, commit `fdfb7df` or later (decoder code; stacked on `local/grape-training-set`
+off) need GRITS branch `local/peel-wholechrom`, commit `fdfb7df` or later (decoder code; stacked on `local/grape-training-set`
 `7383408`). **That branch is not pushed to GitHub yet** (nor is `local/grape-training-set`); until it is, a
 colleague cannot run the recommended default from a public checkout: ask us for the code. On `develop` the new
 options are missing and the decode stops with an error; without the options `develop` runs the earlier decode
@@ -51,19 +49,19 @@ calls byte for byte (section 8, re-checked 18 Dec).
   window + peel** (the earlier default), changes per chromosome per parent 24.0 vs 35.8 (1.28 true). On real deep
   vine F05 (two disjoint read halves) whole chromosome without peel is the most reproducible arm at every depth
   (e.g. 4x: 63.7% vs 54.0% of grid points name the same accession pair).
-- `xo_gap` on whole-genome data: switches -24 to -29%, accuracy +0.1 to +0.3 points (measured with the window
-  decode). **Whole chromosome + `xo_gap` together has not been scored against simulated truth**, and on the one
-  real skim sample we ran both ways (skim C03, full depth, standard alignment) it did not reduce changes: 887 vs 854 per chromosome
-  without `xo_gap`, 92.1% of rows the same pair (measured 18 Dec). Treat `xo_gap` with the whole-chromosome decode
-  as provisional; `DATA_TYPE=amplicon` turns it off.
+- **`xo_gap` does not help with the whole-chromosome decode** (measured 18 Dec, all 250 simulated whole-genome
+  test individuals, same decode with and without `xo_gap=77563`): overall 89.90% vs 90.13% by name and 28.0 vs
+  24.8 changes per chromosome per parent (1.29 true). It helps only at 0.1-0.3x (changes -25%, +0.4-0.6 points by
+  name) and hurts from 0.3x up (1-4x: +23-42% changes, -0.7 to -0.8 points). It is therefore off; it was a gain
+  only with the window decode (switches -24 to -29%).
 - On amplicon data whole chromosome = window in practice (an amplicon chromosome is a few hundred rows,
   about one window).
 - Speed: factorised decode gives identical calls (0 differing of 9.0 million rows tested) and is faster: amplicon
   sample 0.4-0.6 s vs 2.8-3.5 s per decode (window + peel, full lattice); a whole-genome sample decoded alone in
   whole-chromosome mode was not faster in the 17-Dec tests. Script run times on 18 Dec (GPU, alignment excluded;
-  model loading, preparation and decode): amplicon sample 48-49 s with the new default vs 49-51 s with mode
-  `grape61`; real skim sample C03 (3.77 million rows) 188 s, where the 17-Dec evaluation's full-lattice
-  whole-chromosome decode alone took 718 s (measured; shared GPU, so +-2x).
+  model loading, preparation and decode): amplicon sample 48-52 s with the new default vs 49-51 s with mode
+  `grape61`; a real skim sample of 3.8 million rows (~2-4x) 190 s, where the 17-Dec evaluation's full-lattice
+  whole-chromosome decode of it alone took 718 s (measured; shared GPU, so +-2x).
 - The new model matches the amplicon-only model on amplicon data (simulated test split 94.13% vs 94.07% by name)
   and fragments whole-genome data 4-7x less on real skim samples.
 
@@ -227,12 +225,11 @@ Options (recommended grape default, section R; need GRITS `local/peel-wholechrom
 | `--decode wholechrom` | one Viterbi path per chromosome over its windows laid end to end (`decode="wholechrom"`, rows a window does not own left out) instead of independent 512-row windows | `window` | `wholechrom` |
 | `--no-peel` | drop the preset's peel second pass; the rest of the preset (del_rho 0.1, router threshold 0.25, hap_switch levels) is passed unchanged | peel on | on (= no peel) |
 | `--factorised` | exact factorised pair decode, `hap_decode=dict(mode="factor")`: identical calls to the full pair lattice, faster | off | on |
-| `--xo-gap G` | distance-aware switch cost `xo_gap=G` bp: per-row switch hazard scaled by the row's bp gap / G; the preset's density levels are then taken at 1e6/G rows per Mb | off | 77563 (whole-genome only) |
-| `--xo-gap-min-rows-per-mb D` | apply `--xo-gap` only to samples with at least D called rows per Mb (called rows / summed first-to-last span per chromosome); 0 = always | 0 | 50 (`DATA_TYPE=auto`); `DATA_TYPE=wgs` passes `--xo-gap` without it, `DATA_TYPE=amplicon` passes neither |
+| `--xo-gap G` | distance-aware switch cost `xo_gap=G` bp: per-row switch hazard scaled by the row's bp gap / G; the preset's density levels are then taken at 1e6/G rows per Mb | off | off (optional: `XO_GAP_BP=77563`; not recommended) |
 | `--batch B` | windows per encoder batch | 64 | 64 (`DECODE_BATCH`); another value can change a small share of calls (floating point), so keep 64 to match our checksums |
 
-With any option given, `decode_summary.txt` line 2 records the settings, the sample's rows per Mb and whether
-`xo_gap` was applied.
+With any option given, `decode_summary.txt` line 2 records the settings, the sample's called rows per Mb (called
+rows / summed first-to-last span per chromosome) and whether `xo_gap` was applied.
 With the maize model (K=25) a smaller founder set (parents only) is padded with empty "null" founders up to 25.
 Outputs: `calls.tsv` (one call per read-matrix row), `map_calls.tsv`, `decode_summary.txt` (route line),
 `decode.log`, and `bed/<sample>_<chrom>_imputed.bed`, written by `output_collapse_bed(..., fill_switch_gaps=True)`:
@@ -316,9 +313,6 @@ no-filter run (medians per sample).
   (our 40-sample batch equals the one-sample script run, measured).
 - **Code version:** GRITS branches differ only by default-off options for this path (section 1). The new default
   needs `local/peel-wholechrom` (not pushed).
-- **Amplicon vs whole-genome switch (new default):** decided from the sample's row density (threshold 50 rows/Mb).
-  A sample near the threshold (whole-genome below ~0.05x, inferred) could fall on either side; set `DATA_TYPE`
-  explicitly then.
 
 
 ## 8. Checksums to confirm you reproduce us
@@ -340,18 +334,19 @@ the one-file-per-sample BED as the script writes it (header of chr01, then chr01
 
 **Recommended default (`MODEL=grape61_v2wgs`, section R; GPU, H200; GRITS `local/peel-wholechrom` `fdfb7df`, 18 Dec 2026):**
 
-| Sample | route line | `calls.tsv` md5 | BED md5 | segments | applied |
+| Sample | route line | `calls.tsv` md5 | BED md5 | segments | density |
 |---|---|---|---|---|---|
-| test_F235xDVIT2027xHP1_F2 / sim00001 | `disj=0.6345 p90=0.532 hybrid=True in_panel=False` | `b722cce29c8f8cc5166a2d15c89e5dde` | `57a8f2cfd2764a1196c9d1ca1327d0ce` | 182 | 15.2 rows/Mb, no `xo_gap` |
-| test_F235xDVIT2027xY52212315_F2 / sim00002 | `disj=0.7583 p90=0.196 hybrid=True in_panel=True` | `183660ab2e02b8e25f351d144a863b27` | `8d5f326f682ad6e6e46de182e0d94490` | 43 | 9.5 rows/Mb, no `xo_gap` |
+| test_F235xDVIT2027xHP1_F2 / sim00001 | `disj=0.6345 p90=0.532 hybrid=True in_panel=False` | `b722cce29c8f8cc5166a2d15c89e5dde` | `57a8f2cfd2764a1196c9d1ca1327d0ce` | 182 | 15.2 rows/Mb |
+| test_F235xDVIT2027xY52212315_F2 / sim00002 | `disj=0.7583 p90=0.196 hybrid=True in_panel=True` | `183660ab2e02b8e25f351d144a863b27` | `8d5f326f682ad6e6e46de182e0d94490` | 43 | 9.5 rows/Mb |
 
 The earlier rows above were re-run on 18 Dec with `run_grits_grape.sh` from this package on GRITS
 `local/peel-wholechrom` (modes `grape61` on GPU, `maize_best25` / `maize_parents` on CPU, 2 threads): every
 `reads.npy` md5, route line, BED md5 and segment count listed above was reproduced exactly (measured). The new-default
-calls of both samples are byte-identical to those of our 17-Dec decode comparison (same settings). On a real skim
-sample (C03) `grape_decode.py --decode wholechrom --no-peel --factorised` on the evaluation's own prepared input
-gives `calls.tsv` byte-identical to the evaluation's whole-chromosome decode (full pair lattice); through the
-script (different founder column order) 99.80% of rows agree without `xo_gap`.
+calls of both samples are byte-identical to those of our 17-Dec decode comparison (same settings), and unchanged
+after `xo_gap` was taken out of the default (re-run 18 Dec). On a real skim sample `grape_decode.py --decode
+wholechrom --no-peel --factorised` on the evaluation's own prepared input gives `calls.tsv` byte-identical to the
+evaluation's whole-chromosome decode (full pair lattice); through the script (different founder column order)
+99.80% of rows agree.
 
 How to check: `md5sum <aln>/reads.npy` (must match whatever your thread count), then the route line in
 `decode_summary.txt` and the BED md5. If `reads.npy` matches but the BED does not, compare on the same device type
