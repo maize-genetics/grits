@@ -443,17 +443,21 @@ class TestBitIdenticalWarmStart(unittest.TestCase):
     .forward's count branch is not merely zero-weighted but never executed
     at all -- byte-identical by construction, not just numerically close.
 
-    Pinned against pair_acc/ibd_adj recorded this session BEFORE
-    count_proj existed at all (experiments/depth-confidence-fix/scripts/
+    Originally pinned against pair_acc/ibd_adj recorded BEFORE
+    count_proj existed at all (re-pinned for the whole-chromosome decode, see EXPECTED) (experiments/depth-confidence-fix/scripts/
     stay_bonus_sweep.py's stay_bonus=2.0 rows, the checkpoint's trained
     default -- same infer_real_founder_pairs/score-path methodology, same
     checkpoint, same cached real data)."""
 
+    # Re-pinned 2026-12-21 for the whole-chromosome decode (the only decode since then; CLAUDE.md, "Decoding
+    # invariant: whole chromosome only"), computed by experiments/wholechrom-only/wo_pin_v3.py on GPU with this
+    # file's helpers. The per-window values pinned before (0.9903/0.9994, 0.9650/0.9974, 0.9962/0.9962,
+    # 0.9942/0.9992) belong to the removed per-window decode (reproducible from commit f0662cb).
     EXPECTED = {
-        ("IDX-HYB", "Oh43xIl14H", "0.1x"): (0.9903, 0.9994),
-        ("IDX-HYB", "Oh43xIl14H", "2.0x"): (0.9650, 0.9974),
-        ("IDX-RIL2", "Oh43xIl14H", "0.1x"): (0.9962, 0.9962),
-        ("IDX-RIL2", "Oh43xIl14H", "2.0x"): (0.9942, 0.9992),
+        ("IDX-HYB", "Oh43xIl14H", "0.1x"): (0.9999, 0.9999),
+        ("IDX-HYB", "Oh43xIl14H", "2.0x"): (0.9914, 0.9978),
+        ("IDX-RIL2", "Oh43xIl14H", "0.1x"): (0.9986, 0.9986),
+        ("IDX-RIL2", "Oh43xIl14H", "2.0x"): (0.9963, 0.9985),
     }
 
     @classmethod

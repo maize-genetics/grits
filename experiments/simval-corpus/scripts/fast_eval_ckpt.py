@@ -114,6 +114,7 @@ def main():
                          "result JSON is copied (with identical_to=TAG)")
     ap.add_argument("--score-workers", type=int, default=0,
                     help="score rows in N forked CPU workers while the next row decodes (0 = inline)")
+    ap.add_argument("--skip-existing", action="store_true", help="skip rows whose result JSON already exists")
     ap.add_argument("--depth", default="0.1")
     ap.add_argument("--manifest", default=MANIFEST,
                     help="read-set manifest (default: the evaluation corpus; pass the calibration "
@@ -178,6 +179,8 @@ def main():
                 print(f"SKIP {e}", flush=True)
                 continue
             key = f"{args.tag}__{ds}__{ind}__{DEPTH}x"
+            if args.skip_existing and (res_dir / f"{key}.json").exists():
+                continue
             data = np.load(src / "windowed_k25native_wcount.npy")
             # oracle kind: MIX-RIL keeps heterozygous stretches, so it has no single true call
             hs = ((1.0 if ds.endswith("-HYB") else None if ds.endswith("-RIL") else 0.0)

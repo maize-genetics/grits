@@ -2018,9 +2018,11 @@ def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="
     the row loops (_viterbi_scan; same result). bp_device: where mode "factor" keeps its backpointers
     (hap_factor_pair_viterbi). This is a lattice primitive over the sequences it is given; inference gives it whole
     chromosomes only (hap_decode_sequences), the per-window inference calls were removed (see WHOLECHROM_DOC)."""
-    h = hap_homo_viterbi(model, pf_slice_emission(model, None), c, valid=valid, graph=graph)
     if not hybrid or model._pf["homo"]:
+        h = hap_homo_viterbi(model, pf_slice_emission(model, None), c, valid=valid, graph=graph)
         return h, h
+    if mode != "factor":                         # the homozygous path initialises alt / shortlist only
+        h = hap_homo_viterbi(model, pf_slice_emission(model, None), c, valid=valid, graph=graph)
     if mode == "factor":
         lo, hi = hap_factor_pair_viterbi(model, c, valid=valid, graph=graph, bp_device=bp_device)
     elif valid is not None:
