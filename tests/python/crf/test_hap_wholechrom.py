@@ -62,6 +62,26 @@ class TestFactorEqualsPairLattice(unittest.TestCase):
         self._check(6, True, True, extra=True)
         self._check(6, True, True, own=True)
 
+    def test_compiled_cpu_row_loops_same_calls(self):
+        """Whole chromosomes longer than LONG_ROWS run the backtrace and the peel phasing as compiled CPU loops
+        (_np_backtrace / _np_phase); forcing them on short inputs changes no call (factorised and lattice)."""
+        K = 5
+        m = _m(K, 3)
+        data, rb = _data(K, N=6, T=24, seed=41)
+        g = torch.Generator().manual_seed(5)
+        lo, hi = torch.randint(0, 6, (3, 300), generator=g), torch.randint(0, 6, (3, 300), generator=g)
+        ref_phase = tdi.phase_pair_path(lo, hi)
+        with _route(True):
+            ref = [_run(m, data, rb, K, peel=PEEL), _run(m, data, rb, K, peel=PEEL, hap_decode="lattice")]
+            with unittest.mock.patch.object(tdi, "LONG_ROWS", 0):
+                got = [_run(m, data, rb, K, peel=PEEL), _run(m, data, rb, K, peel=PEEL, hap_decode="lattice")]
+                ph = tdi.phase_pair_path(lo, hi)
+        for r, g_ in zip(ref, got):
+            for x, y in zip(r, g_):
+                np.testing.assert_array_equal(x, y)
+        for x, y in zip(ref_phase, ph):
+            self.assertTrue(torch.equal(x, y))
+
     def test_batches_and_cpu_backpointers_same_calls(self):
         """Splitting the contigs into several decode batches, and keeping a contig's backpointers in CPU memory
         (_wholechrom_batches' fallback for a chromosome too large for the GPU budget), change no call."""

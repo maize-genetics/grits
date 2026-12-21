@@ -53,6 +53,46 @@ from python.crf.crf_kernels import _dcrf_marginal, _dcrf_nll, _dcrf_viterbi, bui
 from python.crf.train_diploid import _estimate_inbreeding_coef_batch, _founder_affinity, homo_scale_from_affinity
 from python.crf.callbacks import EMACallback
 
+try:                                   # row loops of whole-chromosome decodes (millions of rows): compiled on CPU
+    import numba as _numba
+except ImportError:                    # pragma: no cover
+    _numba = None
+
+LONG_ROWS = 4096                       # sequences longer than this run the integer row loops below on the CPU
+
+
+def _np_backtrace(bp, last):
+    """[B,T] int64 Viterbi path from backpointers bp [T-1,B,S] (numpy int) and last-row states last [B]."""
+    T1, B, _S = bp.shape
+    out = np.empty((B, T1 + 1), np.int64)
+    for b in range(B):
+        cur = last[b]
+        out[b, T1] = cur
+        for t in range(T1 - 1, -1, -1):
+            cur = bp[t, b, cur]
+            out[b, t] = cur
+    return out
+
+
+def _np_phase(lo, hi):
+    """phase_pair_path on numpy [B,T] arrays (same rule, integer only)."""
+    B, T = lo.shape
+    a = np.empty_like(lo); b = np.empty_like(hi)
+    for i in range(B):
+        a[i, 0] = lo[i, 0]; b[i, 0] = hi[i, 0]
+        for t in range(1, T):
+            l, h, pa, pb = lo[i, t], hi[i, t], a[i, t - 1], b[i, t - 1]
+            if not (l == pa or h == pb) and (h == pa or l == pb):
+                a[i, t] = h; b[i, t] = l
+            else:
+                a[i, t] = l; b[i, t] = h
+    return a, b
+
+
+if _numba is not None:
+    _np_backtrace = _numba.njit(cache=False)(_np_backtrace)
+    _np_phase = _numba.njit(cache=False)(_np_phase)
+
 # --- Indel-mode sentinels, mirroring simulate_alleles.py's contract -------
 TERN_DEL, TERN_DIV, TERN_MATCH, TERN_PAD = -1, 0, 1, -2
 DIST_PAD = -1
@@ -1367,7 +1407,11 @@ def peel_for_sample(pl, row_bin=None, dens=None):
 @torch.no_grad()
 def phase_pair_path(lo, hi):
     """Split an unordered pair path ([B,T] low/high founder) into two haplotype tracks (a, b) with the fewest
-    track changes: at each row the pair is oriented to keep whichever founder continues a track."""
+    track changes: at each row the pair is oriented to keep whichever founder continues a track. Long sequences
+    (whole chromosomes) run the same rule as a compiled CPU loop (_np_phase); identical result."""
+    if lo.shape[1] > LONG_ROWS:
+        a, b = _np_phase(lo.cpu().numpy().astype(np.int64), hi.cpu().numpy().astype(np.int64))
+        return torch.from_numpy(a).to(lo.device, lo.dtype), torch.from_numpy(b).to(hi.device, hi.dtype)
     a = torch.empty_like(lo); b = torch.empty_like(hi)
     a[:, 0], b[:, 0] = lo[:, 0], hi[:, 0]
     for t in range(1, lo.shape[1]):
@@ -1628,16 +1672,8 @@ def _backtrace(bp, last, device):
     """[B,T] long path from backpointers bp [T-1,B,S] (any device; a CPU bp is traced in numpy) and the last
     row's states last [B]; returned on `device`."""
     T = bp.shape[0] + 1
-    B = last.shape[0]
-    if bp.device.type == "cpu":
-        b = bp.numpy()
-        out = np.zeros((B, T), np.int64)
-        cur = last.cpu().numpy().astype(np.int64)
-        out[:, T - 1] = cur
-        ar = np.arange(B)
-        for t in range(T - 2, -1, -1):
-            cur = b[t, ar, cur].astype(np.int64)
-            out[:, t] = cur
+    if bp.device.type == "cpu" or T > LONG_ROWS:
+        out = _np_backtrace(bp.cpu().numpy(), last.cpu().numpy().astype(np.int64))
         return torch.from_numpy(out).to(device)
     path = torch.zeros(B, T, dtype=torch.long, device=bp.device)
     path[:, T - 1] = last.to(bp.device)
@@ -1697,11 +1733,7 @@ def hap_homo_viterbi(model, E, c, valid=None, graph=False):
     rows = _scan_rows(model, c, valid, B, T, E.device)
     rows["e"] = E
     delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
-    path = torch.zeros(B, T, dtype=torch.long, device=E.device)
-    path[:, T - 1] = delta.argmax(1)
-    for t in range(T - 2, -1, -1):
-        path[:, t] = bp[t].gather(1, path[:, t + 1].unsqueeze(1)).squeeze(1).long()
-    return path
+    return _backtrace(bp, delta.argmax(1), E.device)
 
 
 @torch.no_grad()
@@ -1771,11 +1803,7 @@ def hap_slice_viterbi(model, E, c, f, valid=None, graph=False):
     rows["a"] = torch.cat([f[:, :1], f[:, :-1]], 1)               # row t: the fixed founder at t-1
     rows["a2"] = f
     delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
-    free = torch.zeros(B, T, dtype=torch.long, device=dev)
-    free[:, T - 1] = delta.argmax(1)
-    for t in range(T - 2, -1, -1):
-        free[:, t] = bp[t].gather(1, free[:, t + 1].unsqueeze(1)).squeeze(1).long()
-    return free
+    return _backtrace(bp, delta.argmax(1), dev)
 
 
 @torch.no_grad()
@@ -2668,13 +2696,7 @@ def _viterbi_wholechrom(model, E, C, V, I, contig, device, chunk=4096, own=None,
             ok = valid_t[:, t].unsqueeze(1)
             delta = torch.where(ok, Eb[:, j] + best, delta)
             bp[t] = torch.where(ok, idx, ident).to(torch.int16)
-    cur = delta.argmax(dim=1)
-    path = torch.empty(nc, L, dtype=torch.long, device=device)
-    path[:, L - 1] = cur
-    for t in range(L - 1, 0, -1):
-        cur = bp[t].long().gather(1, cur.unsqueeze(1)).squeeze(1)
-        path[:, t - 1] = cur
-    path = path.cpu().numpy()
+    path = _backtrace(bp[1:], delta.argmax(dim=1), "cpu").numpy()
     out = np.zeros(N * T, np.int64)
     for ci, (sw, sp) in enumerate(seqs):
         out[sw * T + sp] = path[ci, :len(sw)]
