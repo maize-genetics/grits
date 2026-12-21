@@ -74,6 +74,12 @@ LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY scripts/decode_sample.py --dir OUTDIR --samp
 - Writes `OUTDIR/bed/NAME_<chrom>_imputed.bed`, one file per chromosome, `OUTDIR/decode_summary.txt`
   (routing line, then calls and heterozygous fraction per chromosome) and the full log `OUTDIR/decode.log`.
 
+**Whole-chromosome decode only.** The model scores 512-row windows, but the decode is always one path per
+chromosome; there is no per-window option, and per-window decoding was removed on purpose (2026-12-21). Never
+add a per-window mode, default or fallback (also not "for speed" or "to test"), and never hand-roll a decode loop:
+call `decode_sample.py` / `infer_real_founder_pairs`. See the repo's `CLAUDE.md`, section "Decoding invariant:
+whole chromosome only". If a decode is slow or runs out of memory, lower `--batch-size`; do not switch the decode.
+
 **Routing.** The decode first decides whether the sample is a hybrid and prints a line like
 `route: disj=0.47 p90=0.35 hybrid=True in_panel=True` (also the first line of `decode_summary.txt`). Non-hybrids (inbreds and RILs) are restricted to
 homozygous founder pairs. Always check this line against what the user knows about the sample; a wrong

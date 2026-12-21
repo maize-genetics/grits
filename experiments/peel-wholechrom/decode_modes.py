@@ -1,8 +1,8 @@
 """Decode prepared grape inputs (grape_prepare.py + ropebwt_npy_to_matrix.py) in the four decode-mode arms, loading
 the model once. Same call as grape/pilot1_decode/scripts/grape_decode.py (route=True, knockout="homoroute",
 preset "placedfix_hetdel_hs_peel"); the arms differ only in decode mode and the peel second pass:
-  win      per-window Viterbi, preset WITHOUT its peel pass
-  winpeel  per-window Viterbi + peel (= the current default, = grape_decode.py)
+  win      REMOVED 2026-12-21 (per-window decode; GRITS decodes whole chromosomes only): stops with an error
+  winpeel  REMOVED 2026-12-21 (per-window decode): stops with an error
   wc       decode="wholechrom" (one Viterbi per chromosome), preset without peel
   wcpeel   decode="wholechrom" + peel on the whole-chromosome lattice (peel_decode_wholechrom)
   wcgap    wc + distance-aware switch cost xo_gap=--xo-gap bp (default 77563)
@@ -18,13 +18,16 @@ import numpy as np, pandas as pd, torch
 
 ap = argparse.ArgumentParser()
 ap.add_argument("repo"); ap.add_argument("ckpt"); ap.add_argument("out"); ap.add_argument("list")
-ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--map-calls", action="store_true")
+ap.add_argument("--arms", default="wc,wcpeel"); ap.add_argument("--map-calls", action="store_true")
 ap.add_argument("--bed", action="store_true"); ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--xo-gap", type=float, default=77563.0, help="xo_gap (bp) of the wcgap arm")
 ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
 a = ap.parse_args()
 REPO = Path(a.repo); sys.path.insert(0, str(REPO)); sys.path.insert(0, str(REPO / "src"))
 from python.crf.train_diploid_indel import GRITSCRFDiploidIndel, infer_real_founder_pairs, INFERENCE_PRESETS
+if set(a.arms.split(",")) & {"win", "winpeel"}:   # removed 2026-12-21 (whole chromosome only)
+    from python.crf.train_diploid_indel import per_window_removed
+    sys.exit(str(per_window_removed("arms win / winpeel (per-window decode)")))
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 model = GRITSCRFDiploidIndel.load_from_checkpoint(a.ckpt, map_location=dev, strict=False).eval().to(dev)
 K = int(model.num_parents); BIN = 256

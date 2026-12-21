@@ -95,7 +95,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out"); ap.add_argument("inds", nargs="+")
     ap.add_argument("--ckpt", required=True); ap.add_argument("--repo", required=True)
-    ap.add_argument("--arms", default="win,winpeel,wc,wcpeel"); ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--arms", default="wc,wcpeel"); ap.add_argument("--batch", type=int, default=32)
     ap.add_argument("--xo-gap", type=float, default=77563.0, help="xo_gap (bp) of the wcgap arm")
     ap.add_argument("--save-calls", action="store_true", help="also write <arm>/<sample>.calls.npz (lo, hi, use)")
     ap.add_argument("--hapfactor", action="store_true", help="exact factorised pair decode (hap_decode mode factor)")
@@ -109,6 +109,9 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     model = GRITSCRFDiploidIndel.load_from_checkpoint(a.ckpt, map_location=dev, strict=False).eval().to(dev)
     out = Path(a.out); arms = a.arms.split(",")
+    if set(a.arms.split(",")) & {"win", "winpeel"}:   # removed 2026-12-21 (whole chromosome only)
+        from python.crf.train_diploid_indel import per_window_removed
+        sys.exit(str(per_window_removed("arms win / winpeel (per-window decode)")))
     for arm in arms:
         (out / arm).mkdir(parents=True, exist_ok=True)
     rows = {arm: [] for arm in arms}

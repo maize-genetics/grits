@@ -79,8 +79,10 @@ def main():
     ap.add_argument("--switch-scale", type=float, default=None,
                     help="scale the decoder's transition score (diagnostic; unset = 1.0, "
                          "or the router's choice with --route)")
-    ap.add_argument("--decode", choices=["viterbi", "marginal", "wholechrom"], default="viterbi",
-                    help="wholechrom: one Viterbi per contig over all its windows (supervised-heads models, needs --route)")
+    ap.add_argument("--decode", default="wholechrom",
+                    help="wholechrom (the only decode: one path per contig over all its windows). Per-window "
+                         "decoding (viterbi / marginal) was removed on purpose: CLAUDE.md, 'Decoding invariant: "
+                         "whole chromosome only'")
     ap.add_argument("--het-scale", choices=["global", "chrom", "region"], default=None,
                     help="supervised-heads models: once-per-segment het prior from the pooled het head "
                          "(sample / chromosome / +-het-region windows); default: no het prior change")
@@ -102,8 +104,9 @@ def main():
                          '(infer_real_founder_pairs hap_switch; needs --route)')
     ap.add_argument("--peel", type=json.loads, default=None,
                     help='JSON, e.g. {"beta":0.5,"gamma":1,"iters":1} (infer_real_founder_pairs peel; needs --route)')
-    ap.add_argument("--hap-decode", type=json.loads, default=None,
-                    help='JSON, e.g. {"mode":"alt","iters":4} (infer_real_founder_pairs hap_decode: pair-free decode)')
+    ap.add_argument("--hap-decode", default=None,
+                    help='pair decoder: unset = factorised (default, identical calls), "lattice" = full pair lattice '
+                         '(checks), or JSON {"mode":"factor"}')
     ap.add_argument("--datasets", nargs="+", default=None,
                     help="only these dataset classes (e.g. OUT-HYB IDX-HYB); default: every class of the scope")
     ap.add_argument("--reuse-identical", default=None,
@@ -121,6 +124,11 @@ def main():
     ap.add_argument("--route", action="store_true",
                     help="pick homo_scale and switch_scale per sample with route_real_sample")
     args = ap.parse_args()
+    if args.decode != "wholechrom":
+        from python.crf.train_diploid_indel import per_window_removed
+        sys.exit(f"fast_eval_ckpt.py: {per_window_removed(f'--decode {args.decode}')}")
+    if args.hap_decode not in (None, "lattice", "factor"):
+        args.hap_decode = json.loads(args.hap_decode)
 
     import torch
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -174,12 +182,7 @@ def main():
             # oracle kind: MIX-RIL keeps heterozygous stretches, so it has no single true call
             hs = ((1.0 if ds.endswith("-HYB") else None if ds.endswith("-RIL") else 0.0)
                   if args.oracle_homo else None)
-            row_bin = None
-            if args.route:
-                layout = hae.load_contig_layout(src / "raw.npy.bins.tsv", data.shape[1], bin_size=256)
-                row_bin = np.concatenate([np.asarray(pos, np.int64) + (ci << 40)
-                                          for ci, (_c, pos, _n) in enumerate(layout)]
-                                         ).reshape(data.shape[0], data.shape[1])
+            row_bin = hae.row_bin_from_bins(src / "raw.npy.bins.tsv", data.shape[0], data.shape[1], bin_size=256)
             timings = {}
             with contextlib.redirect_stdout(io.StringIO()) as buf:
                 pred_lo, pred_hi = infer_real_founder_pairs(model, data, sei.K, device=device,
@@ -192,8 +195,7 @@ def main():
                                                             knockout=args.knockout,
                                                             depth_knobs=args.depth_knobs,
                                                             hap_switch=args.hap_switch, peel=args.peel,
-                                                            **({} if args.hap_decode is None else
-                                                               dict(hap_decode=args.hap_decode, timings=timings)))
+                                                            hap_decode=args.hap_decode, timings=timings)
                 bed_dir = out_root / key / "bed"
                 hae.write_imputed_bed(ind, pred_lo, pred_hi, None,
                                       hae.load_gamete_names(src / "raw.npy.gametes.tsv"),

@@ -8,6 +8,10 @@ chromosome, columns chrom start end parent1 parent2, founder names) and OUTDIR/d
 This is the same call the promoted evaluation makes (infer_real_founder_pairs with preset
 placedfix_hetdel_hs_peel, route=True, knockout="homoroute"); only the corpus bookkeeping is left out.
 
+The decode is WHOLE-CHROMOSOME ONLY: the model scores 512-row windows, then each chromosome is decoded as one
+path (exact factorised pair decode). There is no per-window option; it was removed on purpose (2026-12-21,
+CLAUDE.md section "Decoding invariant: whole chromosome only"). Do not add one back.
+
 Panels other than the 25-founder maize one (EXPERIMENTAL, accuracy not validated): the checkpoint has a fixed
 founder count K. A panel with fewer assemblies is padded up to K with "null" founders that carry no read
 support (ternary 0 = diverged, distance -1 = no anchor, count 0: the same values the model uses for its own
@@ -143,8 +147,8 @@ def main():
         lines.append(f"panel: {n_real} assemblies padded to {K} (EXPERIMENTAL); "
                      f"{n_pad:,} haplotype-rows decoded to a padding founder (left uncalled)")
     lines.append(f"decode wall time {time.time() - t0:.0f} s")
-    lines.append(f"provenance: checkpoint {a.ckpt}; preset placedfix_hetdel_hs_peel, route, knockout homoroute; "
-                 f"GRITS commit {commit}")
+    lines.append(f"provenance: checkpoint {a.ckpt}; preset placedfix_hetdel_hs_peel, route, knockout homoroute, "
+                 f"whole-chromosome decode; GRITS commit {commit}")
     (d / "decode_summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 
