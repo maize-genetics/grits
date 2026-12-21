@@ -2162,29 +2162,32 @@ def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel
 
 
 def _wholechrom_batches(lengths, K, device, budget=None):
-    """Split whole-chromosome sequences (row counts `lengths`, K founder states incl. null) into decode batches
-    so that one batch's factorised-decode memory (int16 backpointers [L, n, P] plus the per-row inputs) stays
-    under `budget` bytes (None = 40% of the free GPU memory, or 64 GB on CPU). Longest first; a sequence that
-    alone exceeds the budget is decoded on its own with its backpointers in CPU memory (same calls). Returns a
-    list of (indices, bp_device or None). The split never changes a call: each sequence's result is independent
-    of the others in its batch."""
+    """Split whole-chromosome sequences (row counts `lengths`, K founder states incl. null) into decode batches.
+    The row loop is latency-bound, so every extra batch costs a full pass over the longest chromosome: batches are
+    made as large as `budget` bytes allow (None = 50% of the free GPU memory, or 64 GB on CPU). A batch keeps its
+    int16 backpointers [L, n, P] on the GPU if they fit with the per-row inputs, otherwise in CPU memory (filled chunk
+    by chunk) when that allows a larger batch; a sequence whose inputs alone exceed the budget is decoded alone with
+    CPU backpointers. Longest first. Returns a list of (indices, bp_device or None). The split never changes a call:
+    each sequence's result is independent of the others in its batch."""
     P = K * (K + 1) // 2
     if budget is None:
         if torch.device(device).type == "cuda" and torch.cuda.is_available():
-            budget = 0.4 * torch.cuda.mem_get_info(torch.device(device))[0]
+            budget = 0.5 * torch.cuda.mem_get_info(torch.device(device))[0]
         else:
             budget = 64e9
-    per_row = 2 * P + 48 * K + 64                       # bp + row inputs (ll, lw, deleted, tern, ...) per row
+    bp_row, in_row = 2 * P, 36 * K + 64                 # backpointers / row inputs (ll, lw, deleted, tern, ...) per row
     order = sorted(range(len(lengths)), key=lambda i: -lengths[i])
     out, i = [], 0
     while i < len(order):
-        L = lengths[order[i]]
-        if L * per_row > budget:
-            out.append(([order[i]], "cpu"))
-            i += 1
-            continue
-        n = max(1, int(budget // (L * per_row)))
-        out.append((order[i:i + n], None))
+        L = max(1, lengths[order[i]])                   # the padded length of this batch
+        left = len(order) - i
+        n_gpu = int(budget // (L * (bp_row + in_row)))
+        n_cpu = int(budget // (L * in_row))
+        if n_gpu >= left or (n_gpu >= 1 and n_gpu >= n_cpu):
+            n, dev_bp = min(max(n_gpu, 1), left), None
+        else:
+            n, dev_bp = min(max(n_cpu, 1), left), "cpu"
+        out.append((order[i:i + n], dev_bp))
         i += n
     return out
 
