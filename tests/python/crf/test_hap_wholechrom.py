@@ -1,5 +1,6 @@
-"""Factorised pair decode (hap_decode mode "factor") in every decode mode: equals the full pair lattice per window
-and on the whole-chromosome lattice, with and without the peel passes; brute force on a tiny lattice."""
+"""Factorised pair decode (the default; hap_decode mode "factor") on the whole-chromosome lattice -- the only
+decode mode -- equals the full pair lattice (hap_decode="lattice"), with and without the peel passes, with one or
+several windows per contig; brute force on a tiny lattice."""
 import itertools
 import unittest
 import unittest.mock
@@ -27,12 +28,12 @@ def _run(m, data, rb, K, **kw):
 
 
 class TestFactorEqualsPairLattice(unittest.TestCase):
-    def _check(self, decode, peel, hybrid, extra=False, own=False):
+    def _check(self, N, peel, hybrid, extra=False, own=False):
         K = 5
         for seed in (0, 1):
             m = _m(K, seed, extra)
-            data, rb = _data(K, N=6, T=24, seed=seed + 7)            # 2 contigs x 3 windows
-            kw = dict(decode=decode)
+            data, rb = _data(K, N=N, T=24, seed=seed + 7)            # 2 contigs x N/2 windows
+            kw = {}
             if peel:
                 kw["peel"] = PEEL
             if own:
@@ -40,34 +41,54 @@ class TestFactorEqualsPairLattice(unittest.TestCase):
                 o[2, :8] = False; o[5, :8] = False                    # last window of each contig overlaps
                 kw["own"] = o
             with _route(hybrid):
-                ref = _run(m, data, rb, K, **kw)
-                fac = _run(m, data, rb, K, hap_decode=dict(mode="factor"), **kw)
+                ref = _run(m, data, rb, K, hap_decode="lattice", **kw)
+                fac = _run(m, data, rb, K, **kw)
+                fac2 = _run(m, data, rb, K, hap_decode=dict(mode="factor"), **kw)
             msk = kw["own"] if own else np.ones(data.shape[:2], bool)
-            for x, y in zip(ref, fac):
-                np.testing.assert_array_equal(x[msk], y[msk], err_msg=f"{decode} peel={peel} hyb={hybrid} s={seed}")
+            for x, y, z in zip(ref, fac, fac2):
+                np.testing.assert_array_equal(x[msk], y[msk], err_msg=f"N={N} peel={peel} hyb={hybrid} s={seed}")
+                np.testing.assert_array_equal(y, z)
 
-    def test_window(self):
+    def test_one_window_per_contig(self):
         for peel in (False, True):
             for hyb in (False, True):
-                self._check("viterbi", peel, hyb)
-        self._check("viterbi", True, True, extra=True)
+                self._check(2, peel, hyb)
+        self._check(2, True, True, extra=True)
 
     def test_wholechrom(self):
         for peel in (False, True):
             for hyb in (False, True):
-                self._check("wholechrom", peel, hyb)
-        self._check("wholechrom", True, True, extra=True)
-        self._check("wholechrom", True, True, own=True)
+                self._check(6, peel, hyb)
+        self._check(6, True, True, extra=True)
+        self._check(6, True, True, own=True)
+
+    def test_batches_and_cpu_backpointers_same_calls(self):
+        """Splitting the contigs into several decode batches, and keeping a contig's backpointers in CPU memory
+        (_wholechrom_batches' fallback for a chromosome too large for the GPU budget), change no call."""
+        K = 5
+        m = _m(K, 2)
+        data, rb = _data(K, N=6, T=24, seed=31)
+        with _route(True):
+            ref = _run(m, data, rb, K, peel=PEEL)
+            for budget in (1.0, 2e4):                  # 1 byte: every contig alone, CPU backpointers
+                real = tdi.hap_decode_wholechrom
+                with unittest.mock.patch.object(tdi, "hap_decode_wholechrom",
+                                                lambda *a, **k: real(*a, **{**k, "budget": budget})):
+                    got = _run(m, data, rb, K, peel=PEEL)
+                for x, y in zip(ref, got):
+                    np.testing.assert_array_equal(x, y)
+        self.assertEqual(tdi._wholechrom_batches([10, 30, 20], 5, "cpu", budget=1.0),
+                         [([1], "cpu"), ([2], "cpu"), ([0], "cpu")])
 
     def test_unsupported(self):
         K = 5
         m = _m(K)
         data, rb = _data(K, N=6, T=24)
         with _route(True):
-            with self.assertRaises(ValueError):
+            with self.assertRaises(tdi.PerWindowDecodeRemovedError):
                 _run(m, data, rb, K, decode="wholechrom", hap_decode=dict(mode="alt"))
-            with self.assertRaises(ValueError):
-                _run(m, data, rb, K, hap_decode=dict(mode="factor"), posterior={})
+            with self.assertRaises(tdi.PerWindowDecodeRemovedError):
+                _run(m, data, rb, K, posterior={})
 
 
 class TestFactorBruteForce(unittest.TestCase):
@@ -114,7 +135,7 @@ class TestGraphScan(unittest.TestCase):
         m = _m(K, 3).cuda()
         data, rb = _data(K, N=16, T=40, seed=5)
         rb = rb & ((1 << 40) - 1)                                     # one contig of 640 rows (> one graph chunk)
-        kw = dict(decode="wholechrom", hap_decode=dict(mode="factor"), peel=PEEL)
+        kw = dict(peel=PEEL)
         out = {}
         for g in (False, True):
             with _route(True), unittest.mock.patch.object(tdi, "_GRAPH_DEFAULT", g):
@@ -133,7 +154,7 @@ class TestWholechromMulti(unittest.TestCase):
             items, single = [], []
             for seed, hyb in ((11, True), (12, False), (13, True)):
                 data, rb = _data(K, N=6, T=24, seed=seed)
-                kw = dict(decode="wholechrom", hap_decode=dict(mode="factor"))
+                kw = {}
                 if peel:
                     kw["peel"] = peel
                 with _route(hyb):

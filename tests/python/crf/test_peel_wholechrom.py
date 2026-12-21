@@ -3,8 +3,9 @@ import unittest
 import numpy as np
 import torch
 
-from python.crf.train_diploid_indel import (_viterbi_wholechrom, infer_real_founder_pairs, peel_decode,
+from python.crf.train_diploid_indel import (_viterbi_wholechrom, infer_real_founder_pairs,
                                             peel_decode_wholechrom)
+from python.crf.train_diploid_indel import _peel_decode_window as peel_decode
 from tests.python.crf.test_peel_decode import TestPeelSynthetic, _data, _model, _route
 
 
@@ -23,16 +24,23 @@ class TestPeelWholechromInference(unittest.TestCase):
                 for x, y in zip(off, unit):
                     np.testing.assert_array_equal(x, y)
 
-    def test_one_window_per_contig_equals_window_peel(self):
-        """(b) every contig fits in one window: whole-chromosome + peel == per-window + peel."""
-        m, (data, rb) = _model(), _data(N=2, T=16)              # 2 contigs x 1 window
-        with _route(True):
-            for pk in (dict(beta=1.0, gamma=1.0), dict(beta=0.3, gamma=2.0, iters=1),
-                       dict(beta=0.0, gamma=3.0, iters=2), dict(levels=[(1e9, 0.5, 1.5, 2)])):
-                w = _infer(m, data, rb, peel=pk)
-                wc = _infer(m, data, rb, decode="wholechrom", peel=pk)
-                for x, y in zip(w, wc):
-                    np.testing.assert_array_equal(x, y)
+    def test_peel_specs_factor_equals_lattice(self):
+        """(b) every peel spec (fixed weights and density levels), one and several windows per contig: the default
+        factorised whole-chromosome decode == the full whole-chromosome pair lattice. (The per-window inference
+        decode this test used to compare against was removed; the window-level peel primitive is compared on one
+        window in TestPeelWholechromSynthetic.test_one_window_equals_peel_decode.)"""
+        m = _model()
+        with torch.no_grad():
+            m.log_xo_scale.fill_(-3.0)                          # switch costs > 0 (factorised decode is exact)
+        for N in (2, 6):
+            data, rb = _data(N=N, T=16)
+            with _route(True):
+                for pk in (dict(beta=1.0, gamma=1.0), dict(beta=0.3, gamma=2.0, iters=1),
+                           dict(beta=0.0, gamma=3.0, iters=2), dict(levels=[(1e9, 0.5, 1.5, 2)])):
+                    lat = _infer(m, data, rb, peel=pk, hap_decode="lattice")
+                    fac = _infer(m, data, rb, peel=pk)
+                    for x, y in zip(lat, fac):
+                        np.testing.assert_array_equal(x, y)
 
     def test_not_hybrid_untouched(self):
         m, (data, rb) = _model(), _data(N=6, T=16)

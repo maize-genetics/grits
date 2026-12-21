@@ -77,6 +77,26 @@ def _build_row_idx(outdir, window_size=512):
     return row_idx
 
 
+def _row_bin(ds, ind, n_windows, window_size=512, depth="0.1x"):
+    """[N,T] row_bin (bp position + contig << 40) of a real 0.1x sample, from its simval_eval_fixed row's
+    raw.npy.bins.tsv with the same per-contig windowing as _build_row_idx. infer_real_founder_pairs decodes whole
+    chromosomes only (CLAUDE.md, "Decoding invariant: whole chromosome only") and needs it."""
+    outdir = os.path.join(RIL2_SCRATCH, f"{ds}__{ind}__{depth}")
+    f = f"{outdir}/raw.npy.bins.tsv"
+    if not os.path.exists(f):
+        raise unittest.SkipTest(f"no bins for {ds}/{ind} ({f}): cannot decode whole chromosomes")
+    bins_df = pd.read_csv(f, sep="\t")
+    rb = []
+    for ci, (_contig, idx) in enumerate(bins_df.groupby("contig", sort=False).indices.items()):
+        idx = np.sort(idx)
+        n = len(idx) // window_size
+        rb.append(bins_df.loc[idx[:n * window_size], "bin"].to_numpy(np.int64) * 256 + (ci << 40))
+    rb = np.concatenate(rb)
+    if rb.size != n_windows * window_size:
+        raise unittest.SkipTest(f"{ds}/{ind}: bins give {rb.size // window_size} windows, data {n_windows}")
+    return rb.reshape(n_windows, window_size)
+
+
 def _ril2_truth_windows(pair, window_size=512, depth="0.1x"):
     """[N,T,2] true (h1,h2) founder indices in native K=25 space, windowed
     with the EXACT same per-contig chunking ropebwt_npy_to_matrix.py's
@@ -219,7 +239,8 @@ class TestRealDataEndToEndPairAccuracy(unittest.TestCase):
     def _pair_acc(self, ds, ind, p1, p2):
         data = np.load(_sample_path(ds, ind))
         true_lo, true_hi = min(IDX[p1], IDX[p2]), max(IDX[p1], IDX[p2])
-        pred_lo, pred_hi = infer_real_founder_pairs(self.model, data, K, device=self.device)
+        pred_lo, pred_hi = infer_real_founder_pairs(self.model, data, K, device=self.device,
+                                                    row_bin=_row_bin(ds, ind, data.shape[0]))
         return float(np.mean((pred_lo == true_lo) & (pred_hi == true_hi)))
 
     def test_real_inbred_pair_accuracy_with_adaptive_homo_scale(self):
@@ -332,7 +353,8 @@ class TestRealRIL2EndToEndPairAccuracy(unittest.TestCase):
         true_h1, true_h2 = truth_w[:, :, 0], truth_w[:, :, 1]
         valid = (true_h1 >= 0) & (true_h2 >= 0)
         true_lo, true_hi = np.minimum(true_h1, true_h2), np.maximum(true_h1, true_h2)
-        pred_lo, pred_hi = infer_real_founder_pairs(self.model, data, K, device=self.device)
+        pred_lo, pred_hi = infer_real_founder_pairs(self.model, data, K, device=self.device,
+                                                    row_bin=_row_bin("IDX-RIL2", pair, data.shape[0]))
         return ((pred_lo == true_lo) & (pred_hi == true_hi))[valid].mean()
 
     def test_real_ril2_pair_accuracy_with_adaptive_homo_scale(self):
@@ -380,7 +402,8 @@ class TestIBDAdjustedAccuracy(unittest.TestCase):
         raw = np.load(f"{outdir}/raw.npy", mmap_mode="r")
         row_idx = _build_row_idx(outdir)
         return ibd_adjusted_accuracy(self.model, data, K, true_lo, true_hi, valid,
-                                      raw, row_idx, device=self.device)
+                                      raw, row_idx, device=self.device,
+                                      row_bin=_row_bin("IDX-RIL2", pair, data.shape[0]))
 
     def test_ibd_adjusted_accuracy_never_below_pair_acc(self):
         """Crediting can only raise accuracy, never lower it -- a basic
@@ -464,7 +487,7 @@ class TestBitIdenticalWarmStart(unittest.TestCase):
                 row_idx = _build_row_idx(outdir)
                 pair_acc, ibd_adj, _cred, _chk = ibd_adjusted_accuracy(
                     self.model, data, K, true_lo, true_hi, valid, raw, row_idx,
-                    device=self.device)
+                    device=self.device, row_bin=_row_bin(ds, ind, data.shape[0], depth=depth))
                 self.assertAlmostEqual(pair_acc, exp_pair, places=4,
                                        msg=f"{ds}/{ind}/{depth}: pair_acc drifted from pinned value")
                 self.assertAlmostEqual(ibd_adj, exp_ibd, places=4,
