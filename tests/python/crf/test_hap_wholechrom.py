@@ -62,6 +62,17 @@ class TestFactorEqualsPairLattice(unittest.TestCase):
         self._check(6, True, True, extra=True)
         self._check(6, True, True, own=True)
 
+    def test_backtrace_both_paths(self):
+        """_backtrace: the torch row loop (short sequences, any device) and the compiled CPU loop (long) agree."""
+        g = torch.Generator().manual_seed(7)
+        bp = torch.randint(0, 9, (50, 3, 9), generator=g).to(torch.int16)
+        last = torch.randint(0, 9, (3,), generator=g)
+        a = tdi._backtrace(bp, last, "cpu")
+        with unittest.mock.patch.object(tdi, "LONG_ROWS", 0):
+            b = tdi._backtrace(bp, last, "cpu")
+        self.assertTrue(torch.equal(a, b))
+        self.assertEqual(a.shape, (3, 51))
+
     def test_compiled_cpu_row_loops_same_calls(self):
         """Whole chromosomes longer than LONG_ROWS run the backtrace and the peel phasing as compiled CPU loops
         (_np_backtrace / _np_phase); forcing them on short inputs changes no call (factorised and lattice)."""

@@ -1672,7 +1672,8 @@ def _backtrace(bp, last, device):
     """[B,T] long path from backpointers bp [T-1,B,S] (any device; a CPU bp is traced in numpy) and the last
     row's states last [B]; returned on `device`."""
     T = bp.shape[0] + 1
-    if bp.device.type == "cpu" or T > LONG_ROWS:
+    B = last.shape[0]
+    if T > LONG_ROWS:
         out = _np_backtrace(bp.cpu().numpy(), last.cpu().numpy().astype(np.int64))
         return torch.from_numpy(out).to(device)
     path = torch.zeros(B, T, dtype=torch.long, device=bp.device)
