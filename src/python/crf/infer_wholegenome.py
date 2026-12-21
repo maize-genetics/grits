@@ -8,13 +8,10 @@ boundary (the state at a tile edge has no neighbouring context). This module fix
 that by running the encoder on OVERLAPPED windows, stitching the per-site emissions
 into a full-chromosome track, and running ONE CRF decode over the entire chromosome.
 
-Three modes (set `--mode`):
-  tiled         independent non-overlap 1024 windows, decoded separately (baseline;
-                edge errors at each boundary).
-  overlap-stitch overlapped encoder windows, decoded separately, paths center-cropped
-                and stitched (encoder overlap, but still per-window decode).
-  whole-chrom   overlapped encoder emissions stitched into one [L,P] track, decoded
-                ONCE per chromosome (the edge-free target).
+Mode (`--mode`): whole-chrom only -- overlapped encoder emissions stitched into one [L,P]
+track, decoded ONCE per chromosome. The per-window comparison modes `tiled` and
+`overlap-stitch` were removed on 2026-12-21 (GRITS decodes whole chromosomes only; see
+CLAUDE.md, "Decoding invariant: whole chromosome only"); asking for them stops with an error.
 
 Reuses GRITSCRFDiploid.forward, _dcrf_viterbi/_dcrf_marginal, build_pair_tables,
 _founder_affinity (affinity model). Per-chromosome decode (no inter-chromosome
@@ -99,6 +96,9 @@ def decode_chrom(model, feats, ext_emb, mode, decode, win, stride, device, bs,
     """feats [L,K] -> {name: (pred [L] orig-pair idx, decode_seconds)}. The encoder
     runs ONCE; each variant (name -> sel_pairs LongTensor or None=full) is decoded
     from the same stitched emissions, so comparing full vs pruned costs one encode."""
+    if mode != "whole-chrom":
+        from python.crf.train_diploid_indel import per_window_removed
+        raise per_window_removed(f"decode_chrom(mode={mode!r})")
     if variants is None:
         variants = {"full": None}
     L = feats.shape[0]
@@ -186,8 +186,7 @@ def main():
     p.add_argument("--ckpt", required=True)
     p.add_argument("--glob", required=True, help="WG individual .npy files")
     p.add_argument("--num-parents", type=int, default=24)
-    p.add_argument("--mode", choices=["tiled", "overlap-stitch", "whole-chrom"],
-                   default="whole-chrom")
+    p.add_argument("--mode", default="whole-chrom", help="whole-chrom (the only mode)")
     p.add_argument("--decode", choices=["viterbi", "marginal", "viterbi-factored"],
                    default="viterbi")
     p.add_argument("--win", type=int, default=1024)
@@ -211,6 +210,9 @@ def main():
                    help="report accuracy within +/-d of tile (win) boundaries")
     p.add_argument("--workdir", default="/workdir/esb33")
     args = p.parse_args()
+    if args.mode != "whole-chrom":
+        from python.crf.train_diploid_indel import per_window_removed
+        raise SystemExit(f"infer_wholegenome.py: {per_window_removed(f'--mode {args.mode}')}")
     device = torch.device("cuda")
     model = GRITSCRFDiploid.load_from_checkpoint(args.ckpt, map_location=device).eval().to(device)
     K = args.num_parents
