@@ -29,8 +29,19 @@ ENABLED = True                         # module switch (tests / benchmarks set i
 ROW_BYTES = 1 << 26                    # per-chunk budget of the precomputed row emissions (bytes; GPU memory)
 
 
+_WARNED = []
+
+
 def available(device):
-    return ENABLED and triton is not None and torch.device(device).type == "cuda"
+    """True when the fused recursions run: CUDA device, Triton importable (it ships with the CUDA builds of torch)
+    and ENABLED. Otherwise the callers run the torch row steps (same calls, much slower on long chromosomes)."""
+    if not ENABLED or torch.device(device).type != "cuda":
+        return False
+    if triton is None and not _WARNED:
+        import warnings
+        warnings.warn("Triton is not installed: the whole-chromosome decode runs the slow torch row loop (same calls)")
+        _WARNED.append(1)
+    return triton is not None
 
 
 if triton is not None:
