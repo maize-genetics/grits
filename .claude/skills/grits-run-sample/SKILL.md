@@ -11,7 +11,7 @@ the **promoted** pipeline, exactly as it was evaluated, on a user's reads:
 
 ```
 FASTQ ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-          (ropebwt3 refmap, ~3 min/0.1x)           (GPU, ~1-2 min)                          (~45 min)
+          (ropebwt3 refmap, ~3 min/0.1x)    (GPU, ~1 min at 0.1x, 5-15 min at 1x)          (~45 min)
 ```
 
 The three scripts in `scripts/` reproduce the promoted evaluation byte-for-byte (verified on held-out
@@ -68,6 +68,8 @@ LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY scripts/decode_sample.py --dir OUTDIR --samp
 (`source scripts/grits.env` first to get `$GRITS_PY`/`$GRITS_LD`.)
 
 - Needs a GPU with about 30 GB free for a 1x sample (less at 0.1x). If memory is short, use `--batch-size 64`.
+- Time: about a minute at 0.1x; at 1x roughly 5 min for an inbred and 10-15 min for a hybrid (the whole-chromosome
+  decode walks every row of a chromosome in sequence; a busy shared GPU can make it several times slower).
   On a shared machine with `scripts/gpu_slot.sh` in the GRITS workdir, prefix the command with
   `gpu_slot.sh -m 32` so it waits for a GPU with room. `--device cpu` works but is slow.
 - The sample name must not contain `_chr`; the VCF step splits file names on it.

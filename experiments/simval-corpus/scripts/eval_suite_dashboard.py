@@ -106,7 +106,7 @@ def gw_seconds(path):
     return clean(t.iloc[0]) if len(t) else None
 
 
-DEFAULT_BASELINE = "peel_hs"                      # promoted 2026-10-23: emE inputs + hybrid switch scale + two-pass peel (preset placedfix_hetdel_hs_peel; was hapswitch_hs); also the default of eval_suite.py dashboard / report_card.sh
+DEFAULT_BASELINE = "wo_wholechrom_peel"           # 2026-12-21: whole-chromosome decode only (the per-window decode was removed; CLAUDE.md "Decoding invariant: whole chromosome only") + peel on the whole-chromosome lattice, factorised, preset placedfix_hetdel_hs_peel. Was peel_hs (per-window + peel, kept for comparison). Also the default of eval_suite.py dashboard / report_card.sh
 
 
 def build(reg, baseline=DEFAULT_BASELINE, dest=OUT / "dashboard.html"):

@@ -2252,8 +2252,9 @@ def infer_real_founder_pairs(model, data, num_parents, *args, preset=None, del_r
     from the sample's own row density (no user parameter). Species default: maize keeps the preset's peel
     (results/wholechrom_only/RESULTS.md), grape uses no peel (grape_decode.py).
     hap_decode: the pair decoder of a supervised-heads model. None (default) = the exact factorised pair
-    Viterbi (hap_decode_wholechrom: O(K^2) per row, identical calls to the full pair lattice -- verified on maize
-    K=25 / K=88 and grape K=61, results/wholechrom_only); "lattice" = the full pair lattice
+    Viterbi (hap_decode_wholechrom: O(K^2) per row, the same calls as the full pair lattice -- verified on maize
+    K=25 (one float near-tie in 40 samples) / K=88 and grape K=61, results/wholechrom_only); "lattice" = the full
+    pair lattice
     (_viterbi_wholechrom / peel_decode_wholechrom; same calls, O(K^4) per row, for checks); dict(mode="factor")
     = the default. Modes "alt" / "shortlist" were per-window only and raise. Models without supervised heads
     always use the plain pair lattice per contig (_viterbi_wholechrom_plain)."""

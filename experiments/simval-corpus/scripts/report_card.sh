@@ -1,7 +1,7 @@
 #!/bin/bash
 # Report card for one model: run eval_suite.py on its 0.1x and 1x results (BEDs + result JSONs already
 # written by fast_eval_ckpt.py / fast_eval_diploid_affinity.py), including the gene-window section, then
-# rebuild results/eval_suite/dashboard.html (primary view, baseline peel_hs =
+# rebuild results/eval_suite/dashboard.html (primary view, baseline wo_wholechrom_peel =
 # eval_suite_dashboard.DEFAULT_BASELINE; override with DASH_BASELINE) and report.html (detailed tables).
 # Called at the end of every train / eval pipeline.
 #   report_card.sh MODEL TAG_0.1x TAG_1x ["note"]

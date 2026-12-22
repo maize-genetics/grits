@@ -24,7 +24,7 @@ done
 t env GRITS_REPO=$NEW HELPERS=$NEW/experiments/grape-training-set/exact_settings OUT=$T/new/y52 SAMPLE=sim00002 READS=none \
    MODEL=maize_parents PARENTS=$PAR CPU_THREADS=2 taskset -c 20-23 bash $NEW/experiments/grape-training-set/exact_settings/run_grits_grape.sh
 # C03 skim: this branch vs the parent branch, same default settings (parent: --decode wholechrom --no-peel --factorised)
-for b in new old; do
+for b in ${C03_BRANCHES:-new old}; do
   link $T/c03_$b C03 $R/wgs/C03/align
   RP=$NEW; [ $b = old ] && RP=$OLD
   pick 40; t env GRITS_REPO=$RP HELPERS=$RP/experiments/grape-training-set/exact_settings OUT=$T/c03_$b SAMPLE=C03 READS=none \
