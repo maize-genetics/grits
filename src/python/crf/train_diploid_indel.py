@@ -52,6 +52,7 @@ from python.crf.train_crf import IndelFounderPathEncoder
 from python.crf.crf_kernels import _dcrf_marginal, _dcrf_nll, _dcrf_viterbi, build_pair_tables
 from python.crf.train_diploid import _estimate_inbreeding_coef_batch, _founder_affinity, homo_scale_from_affinity
 from python.crf.callbacks import EMACallback
+from python.crf import wholechrom_fast as _wcf
 
 try:                                   # row loops of whole-chromosome decodes (millions of rows): compiled on CPU
     import numba as _numba
@@ -1673,6 +1674,8 @@ def _backtrace(bp, last, device):
     row's states last [B]; returned on `device`."""
     T = bp.shape[0] + 1
     B = last.shape[0]
+    if T > LONG_ROWS and bp.is_cuda and _wcf.available(bp.device):     # compiled GPU loop, no copy to the CPU
+        return _wcf.backtrace(bp, last).to(device)
     if T > LONG_ROWS:
         out = _np_backtrace(bp.cpu().numpy(), last.cpu().numpy().astype(np.int64))
         return torch.from_numpy(out).to(device)
@@ -1733,7 +1736,10 @@ def hap_homo_viterbi(model, E, c, valid=None, graph=False):
         return _scan_update(delta, r["e"] + best, src, r["v"], ar)
     rows = _scan_rows(model, c, valid, B, T, E.device)
     rows["e"] = E
-    delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
+    if _wcf.available(E.device):                   # fused row recursion, same calls (wholechrom_fast)
+        delta, bp = _wcf.scan("homo", delta, rows, T, K, torch.int32, None, (s1, s2, float(sb)))
+    else:
+        delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
     return _backtrace(bp, delta.argmax(1), E.device)
 
 
@@ -1803,7 +1809,10 @@ def hap_slice_viterbi(model, E, c, f, valid=None, graph=False):
     rows["e"] = E
     rows["a"] = torch.cat([f[:, :1], f[:, :-1]], 1)               # row t: the fixed founder at t-1
     rows["a2"] = f
-    delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
+    if _wcf.available(dev):                        # fused row recursion, same calls (wholechrom_fast)
+        delta, bp = _wcf.scan("slice", delta, rows, T, K, torch.int32, None, (s1, s2, float(sb)))
+    else:
+        delta, bp = _viterbi_scan(step, delta, rows, T, K, graph=graph)
     return _backtrace(bp, delta.argmax(1), dev)
 
 
@@ -2021,8 +2030,15 @@ def hap_factor_pair_viterbi(model, c, valid=None, graph=False, bp_device=None):
         return _scan_update(delta, _pair_row_emission_r(pf, r, PI, PJ) + best, src, r["v"], arP)
     rows = _scan_rows(model, c, valid, B, T, dev)
     rows.update(_pf_rows(pf))
-    delta, bp = _viterbi_scan(step, delta, rows, T, P, torch.int16 if P < 32768 else torch.int32, graph=graph,
-                              bp_device=bp_device)
+    bp_dtype = torch.int16 if P < 32768 else torch.int32
+    if _wcf.available(dev):                        # fused row recursion, same calls (wholechrom_fast)
+        def emit(t0, t1):                          # the step's own row emission, many rows at a time
+            n = t1 - t0
+            r = {k: v[:, t0:t1].reshape(B * n, *v.shape[2:]) for k, v in _pf_rows(pf).items()}
+            return _pair_row_emission_r(pf, r, pi.expand(B * n, P), pj.expand(B * n, P)).view(B, n, P)
+        delta, bp = _wcf.scan("factor", delta, rows, T, P, bp_dtype, bp_device, (s1, s2, float(sb)), emit=emit)
+    else:
+        delta, bp = _viterbi_scan(step, delta, rows, T, P, bp_dtype, graph=graph, bp_device=bp_device)
     path = _backtrace(bp, delta.argmax(1), dev)
     del bp
     return pi[path], pj[path]
