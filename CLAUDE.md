@@ -57,9 +57,12 @@ speed", "just for a quick test" or "just for this species") requires an explicit
   "placedfix_hetdel_hs_peel"`; better than no peel on every maize hybrid class, see the `wholechrom-only` pull request); grape uses
   no peel (peel tuned on maize doubles false founder changes on grape). The depth level is always taken from the
   sample's own row density, never from a user parameter.
-- Speed: the decode walks each chromosome's rows in sequence, so time grows with depth (maize 1x hybrid ~10-15 min,
-  88 founders at 1x hours on a shared GPU). Make it faster without changing calls (fused row kernel, pooling samples
-  with `hap_decode_wholechrom_multi`), never by going back to windows.
+- Speed: the decode walks each chromosome's rows in sequence. On a GPU the row recursions run as fused Triton
+  kernels (`src/python/crf/wholechrom_fast.py`: factorised pair, homozygous and peel-slice Viterbi, GPU backtrace;
+  byte-identical calls to the torch row steps, which remain the CPU / no-Triton path and the test reference).
+  Measured on an idle H200: maize 1x hybrid with peel ~12 s (was ~500 s), 1x inbred ~7 s, 0.1x ~1 s; 88 founders
+  1x hybrid ~66 s (was ~600 s). Any further speed-up must keep the calls identical
+  (`tests/python/crf/test_wholechrom_fast.py`) and never go back to windows.
 - Removed with the per-window decode: `decode="viterbi"` / `"marginal"`, the per-window pair-free modes
   (`hap_decode` `alt` / `shortlist`, presets `..._haptrack` / `..._hapshort16`), `posterior=` (per-window
   forward-backward), `het_scale=`. The window-level primitives (`model.crf_decode`, `_peel_decode_window`,

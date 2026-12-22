@@ -9,7 +9,7 @@ chromosome it calls which *pair* of founders the sample's two haplotypes look mo
 
 ```
 reads.fq.gz ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-             ropebwt3 refmap, CPU                       GPU, ~1 min (0.1x) to 5-15 min (1x)         ~45 min
+             ropebwt3 refmap, CPU                       GPU, ~10 s (0.1x) to ~1 min (1x)           ~45 min
              ~3 min at 0.1x, ~20 min at 1x (8 threads)
 ```
 

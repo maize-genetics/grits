@@ -68,8 +68,9 @@ LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY scripts/decode_sample.py --dir OUTDIR --samp
 (`source scripts/grits.env` first to get `$GRITS_PY`/`$GRITS_LD`.)
 
 - Needs a GPU with about 30 GB free for a 1x sample (less at 0.1x). If memory is short, use `--batch-size 64`.
-- Time: about a minute at 0.1x; at 1x roughly 5 min for an inbred and 10-15 min for a hybrid (the whole-chromosome
-  decode walks every row of a chromosome in sequence; a busy shared GPU can make it several times slower).
+- Time (decode step, GPU): a few seconds at 0.1x and about 10-15 s at 1x (fused GPU row recursions, needs Triton,
+  which comes with the CUDA builds of torch; without it the same calls take ~5-10 min at 1x). A busy shared GPU
+  can make it several times slower.
   On a shared machine with `scripts/gpu_slot.sh` in the GRITS workdir, prefix the command with
   `gpu_slot.sh -m 32` so it waits for a GPU with room. `--device cpu` works but is slow.
 - The sample name must not contain `_chr`; the VCF step splits file names on it.
