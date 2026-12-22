@@ -1,7 +1,8 @@
 """Pair-free per-haplotype decode (hap_decode): slice emissions equal the pair lattice's, the slice and
-homozygous Viterbis equal the masked pair Viterbi, the alternating decode never lowers the pair score, and
-inference with hap_decode matches the pair decode where it must (non-hybrid rows) and runs without pair
-tables."""
+homozygous Viterbis equal the masked pair Viterbi, the alternating decode never lowers the pair score (these are
+lattice primitives tested on window batches), and inference -- whole chromosome only, factorised by default --
+equals the full pair lattice and runs without pair tables. The per-window pair-free inference modes were
+removed (CLAUDE.md, "Decoding invariant: whole chromosome only") and must raise."""
 import os
 import unittest
 from unittest import mock
@@ -13,7 +14,8 @@ import python.crf.train_diploid_indel as tdi
 from python.crf.train_diploid_indel import (GRITSCRFDiploidIndel, hap_decode_batch, hap_factor_pair_viterbi,
                                             hap_homo_viterbi, hap_pair_score, hap_shortlist,
                                             hap_shortlist_pair_viterbi, hap_slice_viterbi,
-                                            infer_real_founder_pairs, peel_redecode, pf_slice_emission)
+                                            infer_real_founder_pairs, pf_slice_emission)
+from python.crf.train_diploid_indel import _peel_redecode_window as peel_redecode
 
 WORK = os.environ.get("GRITS_WORKDIR", "/nonexistent-GRITS_WORKDIR-unset")
 CKPT = f"{WORK}/indel_baseline/checkpoints/v6cfullfe-stage2B/last.ckpt"
@@ -281,8 +283,8 @@ class TestInference(unittest.TestCase):
         data, rb = _data(K, N=6, T=32)
         kw = dict(device="cpu", route=True, row_bin=rb, knockout="homoroute", preset="placedfix_hetdel_hs_peel")
         with _route(False):
-            ref = infer_real_founder_pairs(m, data, K, **kw)
-            hap = infer_real_founder_pairs(m, data, K, hap_decode=dict(iters=4), **kw)
+            ref = infer_real_founder_pairs(m, data, K, hap_decode="lattice", **kw)
+            hap = infer_real_founder_pairs(m, data, K, **kw)
         for x, y in zip(ref, hap):
             np.testing.assert_array_equal(x, y)
         self.assertFalse(m._pairfree)
@@ -293,8 +295,8 @@ class TestInference(unittest.TestCase):
         self.assertFalse(hasattr(m2, "nsw_pair"))
         for hyb in (False, True):
             with _route(hyb):
-                a = infer_real_founder_pairs(m, data, K, hap_decode=dict(iters=4), **kw)
-                b = infer_real_founder_pairs(m2, data, K, hap_decode=dict(iters=4), **kw)
+                a = infer_real_founder_pairs(m, data, K, **kw)
+                b = infer_real_founder_pairs(m2, data, K, **kw)
             for x, y in zip(a, b):
                 np.testing.assert_array_equal(x, y)
 
@@ -312,11 +314,23 @@ class TestInference(unittest.TestCase):
         self.assertIn("decode_s", tm)
         self.assertIn("forward_s", tm)
 
+    def test_per_window_pair_free_modes_removed(self):
+        K = 5
+        m = _model(K)
+        data, rb = _data(K)
+        kw = dict(device="cpu", route=True, row_bin=rb, knockout="homoroute")
+        for hd in (dict(iters=4), dict(mode="alt", iters=4), dict(mode="shortlist", shortlist=4)):
+            with self.assertRaises(tdi.PerWindowDecodeRemovedError):
+                infer_real_founder_pairs(m, data, K, preset="placedfix_hetdel_hs_peel", hap_decode=hd, **kw)
+        for pr in ("placedfix_hetdel_hs_peel_haptrack", "placedfix_hetdel_hs_peel_hapshort16"):
+            with self.assertRaises(tdi.PerWindowDecodeRemovedError):
+                infer_real_founder_pairs(m, data, K, preset=pr, **kw)
+
 
 @unittest.skipUnless(os.path.exists(CKPT) and os.path.isdir(ROWS), "emE checkpoint / rows not available")
 class TestHapDecodeRealRow(unittest.TestCase):
-    """emE checkpoint, first 16 windows of real 0.1x rows, promoted preset: the inbred row is bit-identical to
-    the pair decode; on the hybrid row the per-haplotype path's pair score is within the pair optimum."""
+    """emE checkpoint, first 16 windows of real 0.1x rows, promoted preset, whole-chromosome decode: the default
+    factorised decode is bit-identical to the full pair lattice on an inbred and a hybrid row."""
 
     @classmethod
     def setUpClass(cls):
@@ -339,18 +353,18 @@ class TestHapDecodeRealRow(unittest.TestCase):
                                         route=True, row_bin=rb, knockout="homoroute", **kw)
 
     def test_inbred_identical(self):
-        a = self._run("eval__OUT-INBRED__Tx303__0.1x")
-        b = self._run("eval__OUT-INBRED__Tx303__0.1x", hap_decode=dict(iters=4))
+        a = self._run("eval__OUT-INBRED__Tx303__0.1x", hap_decode="lattice")
+        b = self._run("eval__OUT-INBRED__Tx303__0.1x")
         for x, y in zip(a, b):
             np.testing.assert_array_equal(x, y)
 
-    def test_hybrid_factor_identical_alt_close(self):
-        a = self._run("eval__OUT-HYB__Tx303xA188__0.1x")
-        b = self._run("eval__OUT-HYB__Tx303xA188__0.1x", hap_decode=dict(mode="factor"))
-        for x, y in zip(a, b):
+    def test_hybrid_factor_identical(self):
+        a = self._run("eval__OUT-HYB__Tx303xA188__0.1x", hap_decode="lattice")
+        b = self._run("eval__OUT-HYB__Tx303xA188__0.1x")
+        c = self._run("eval__OUT-HYB__Tx303xA188__0.1x", hap_decode=dict(mode="factor"))
+        for x, y, z in zip(a, b, c):
             np.testing.assert_array_equal(x, y)
-        c = self._run("eval__OUT-HYB__Tx303xA188__0.1x", hap_decode=dict(mode="alt", iters=4))
-        self.assertGreater(np.mean((a[0] == c[0]) & (a[1] == c[1])), 0.6)
+            np.testing.assert_array_equal(x, z)
 
 
 if __name__ == "__main__":

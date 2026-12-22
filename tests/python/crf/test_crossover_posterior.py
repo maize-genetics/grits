@@ -59,7 +59,10 @@ class TestCrossoverPosterior(unittest.TestCase):
                 pb = sum(np.exp(s - lzb) for path, s in sc.items() if all(path[t] in ok for t in (1, 2, 3)))
                 self.assertAlmostEqual(float(got[m]), pb, places=4)
 
-    def test_posterior_option_leaves_calls_unchanged(self):
+    def test_posterior_option_removed(self):
+        """posterior= recorded a PER-WINDOW forward-backward; it was removed with the per-window decode (the
+        primitives above, crf_forward_backward_prior / crf_interval_log_prob, are unchanged). Requesting it raises."""
+        import python.crf.train_diploid_indel as tdi
         K, N, T = 4, 3, 16
         torch.manual_seed(0)
         m = GRITSCRFDiploidIndel(num_parents=K, d_model=16, n_heads=2, n_layers=1, emission="likelihood_dist",
@@ -73,15 +76,9 @@ class TestCrossoverPosterior(unittest.TestCase):
         rb = (np.arange(N * T, dtype=np.int64) * 2000).reshape(N, T)
         kw = dict(device="cpu", batch_size=2, route=True, row_bin=rb, knockout="homoroute",
                   preset="placedfix_hetdel_hs_peel")
-        lo0, hi0 = infer_real_founder_pairs(m, data, K, **kw)
-        store = {}
-        lo1, hi1 = infer_real_founder_pairs(m, data, K, posterior=store, **kw)
-        np.testing.assert_array_equal(lo0, lo1)
-        np.testing.assert_array_equal(hi0, hi1)
-        self.assertEqual(len(store["windows"]), N)
-        w = store["windows"][0]
-        post = torch.exp(w["log_alpha"] + w["log_beta"] - w["log_z"])
-        np.testing.assert_allclose(post.sum(1).numpy(), 1.0, atol=1e-4)
+        infer_real_founder_pairs(m, data, K, **kw)
+        with self.assertRaises(tdi.PerWindowDecodeRemovedError):
+            infer_real_founder_pairs(m, data, K, posterior={}, **kw)
 
 
 if __name__ == "__main__":

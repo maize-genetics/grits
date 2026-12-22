@@ -16,9 +16,7 @@ fitted CRF scalars, applied after loading:
                                selfcal_mix=w blends: ll = w*estimate + (1-w)*trained (default 1)
   xo_dens=REF[,xo_dens_a=A]    depth-normalised switch rate: log_xo_scale += A*log(REF / rows-per-Mb of
                                the sample) (A default 1), i.e. per-bp switch rate held at the REF density
-  wholechrom=1                 decode each contig's windows as ONE chain (window boundaries pay the
-                               normal switch cost instead of restarting free); per-window emissions,
-                               switch costs and transition priors are the model's own
+  wholechrom=1                 no-op since 2026-12-21: the canonical decode is whole-chromosome only
   del_rho=R[,del_win=W]        presence-aware pair emission (GRITSCRFDiploidIndel._presence_mix): a
                                founder deleted at the locus explains a row with weight R (not 1/2);
                                W = +-rows used to infer deletion status on MATCH rows (default 16)
@@ -142,53 +140,6 @@ def selfcal_table(data, lo, hi, K):
     return np.log(pc / po)
 
 
-class _Collect:
-    """Stands in for model.crf_decode: keeps each batch's CRF inputs, returns a dummy path."""
-    def __init__(self, model):
-        self.m, self.parts = model, []
-
-    def __call__(self, emis_p, c, stay_bonus=None, marginal=False):
-        m = self.m
-        self.parts.append((emis_p.float().cpu(), c.float().cpu(), m._trans_prior.float().cpu(),
-                           m._init_prior.float().cpu()))
-        import torch
-        return torch.zeros(emis_p.shape[:2], dtype=torch.long, device=emis_p.device)
-
-
-def wholechrom_decode(model, col, layout, device):
-    import torch
-    E = torch.cat([p[0] for p in col.parts]); C = torch.cat([p[1] for p in col.parts])
-    TP = torch.cat([p[2] for p in col.parts]); IP = torch.cat([p[3] for p in col.parts])
-    N, T, P = E.shape
-    nsw = model.nsw_pair.float().to(device)
-    stay = (nsw == 0).float()
-    out = torch.zeros(N, T, dtype=torch.long)
-    w0 = 0
-    for _c, _pos, nw in layout:
-        ws = range(w0, w0 + nw)
-        delta = None
-        bps = []
-        for w in ws:
-            e = E[w].to(device); cc = C[w].to(device); tp = TP[w].to(device)
-            for t in range(T):
-                if delta is None:
-                    delta = e[0] + IP[w].to(device)
-                    continue
-                ct = cc[t]
-                tr = -ct * nsw + tp                       # stay_bonus is 0 in heads models
-                best, idx = (delta.unsqueeze(1) + tr).max(dim=0)
-                delta = e[t] + best
-                bps.append(idx.to(torch.int16))
-        bp = torch.stack(bps).cpu().numpy()
-        path = np.empty(nw * T, np.int64)
-        path[-1] = int(delta.argmax())
-        for t in range(nw * T - 2, -1, -1):
-            path[t] = bp[t, path[t + 1]]
-        out[w0:w0 + nw] = torch.from_numpy(path).view(nw, T)
-        w0 += nw
-    return model.pi.cpu()[out].numpy(), model.pj.cpu()[out].numpy()
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", nargs="+", required=True, help="NAME:k=v,k=v (NAME is the result tag)")
@@ -249,18 +200,11 @@ def main():
             dk = f"v{int(cfg['dk'])}" if cfg.get("dk") else None
             try:
                 with contextlib.redirect_stdout(io.StringIO()) as buf:
-                    if cfg.get("wholechrom"):
-                        col = _Collect(model)
-                        model.crf_decode = col
-                        try:
-                            infer_real_founder_pairs(model, data, sei.K, device=device, route=True,
-                                                     row_bin=row_bin, knockout="homoroute", depth_knobs=dk)
-                        finally:
-                            del model.crf_decode
-                        lo, hi = wholechrom_decode(model, col, layout, device)
-                    else:
-                        lo, hi = infer_real_founder_pairs(model, data, sei.K, device=device, route=True,
-                                                          row_bin=row_bin, knockout="homoroute", depth_knobs=dk)
+                    # the canonical decode is whole-chromosome only (CLAUDE.md, "Decoding invariant: whole
+                    # chromosome only"); the old wholechrom=1 option (a private whole-chromosome re-decode of
+                    # collected per-window emissions) is therefore the same call
+                    lo, hi = infer_real_founder_pairs(model, data, sei.K, device=device, route=True,
+                                                      row_bin=row_bin, knockout="homoroute", depth_knobs=dk)
                     for _ in range(int(cfg.get("selfcal", 0))):
                         llr = selfcal_table(data, lo, hi, sei.K)
                         w = cfg.get("selfcal_mix", 1.0)

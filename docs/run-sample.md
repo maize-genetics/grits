@@ -9,7 +9,7 @@ chromosome it calls which *pair* of founders the sample's two haplotypes look mo
 
 ```
 reads.fq.gz ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-             ropebwt3 refmap, CPU                       GPU, 1-2 min                                ~45 min
+             ropebwt3 refmap, CPU                       GPU, ~10 s (0.1x) to ~1 min (1x)           ~45 min
              ~3 min at 0.1x, ~20 min at 1x (8 threads)
 ```
 
@@ -115,6 +115,11 @@ LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY $S/decode_sample.py --dir OUTDIR --sample NA
   - `OUTDIR/decode_summary.txt`: the routing line, calls and heterozygous fraction per chromosome, and a
     provenance line (checkpoint, preset, commit);
   - `OUTDIR/decode.log`.
+
+The decode is **whole-chromosome only**: the model scores 512-row windows, then each chromosome is decoded as
+one path (exact factorised pair decode), so a founder change at a window edge costs the same as anywhere else.
+There is no per-window option; it was removed on purpose on 2026-12-21 (project decision, see `CLAUDE.md`,
+"Decoding invariant: whole chromosome only"). Do not reintroduce one without the project owner's decision.
 
 **Check the routing line** (first line of `decode_summary.txt`), e.g.
 `route: disj=0.47 p90=0.35 hybrid=True in_panel=True`. The sample is treated as a hybrid when `disj > 0.25`;

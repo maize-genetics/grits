@@ -93,7 +93,7 @@ $S/check_setup.sh                            # must end with "All required resou
 ```bash
 $S/align_sample.sh out/NAME 8 NAME_R1.fq.gz NAME_R2.fq.gz        # CPU, ~3 min at 0.1x, ~20 min at 1x
 source $S/grits.env
-LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY $S/decode_sample.py --dir out/NAME --sample NAME   # GPU, 1-2 min
+LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY $S/decode_sample.py --dir out/NAME --sample NAME   # GPU, ~1 min (0.1x) to 5-15 min (1x)
 $S/bed_to_vcf.sh out/NAME NAME                                     # optional VCF, ~45 min
 ```
 
@@ -101,6 +101,10 @@ Results are in `out/NAME/bed/NAME_<chrom>_imputed.bed` (`chrom start end parent1
 `out/NAME/decode_summary.txt`. Check its first line, e.g. `route: ... hybrid=False`, against what you know
 about the sample. For a new species, first check that reads from one of your own assemblies come back as
 that assembly (see "Other species and panels" in the guide). For expected accuracy and how to read the calls, see [docs/run-sample.md](docs/run-sample.md).
+**Decoding is whole-chromosome only.** The model scores 512-row windows, but every chromosome is decoded as one
+founder-pair path; there is no per-window decode option (removed on purpose on 2026-12-21; see
+[CLAUDE.md](CLAUDE.md), "Decoding invariant: whole chromosome only"). Adding one back needs a decision of the
+project owner.
 With [Claude Code](https://claude.com/claude-code), you can instead ask Claude to run GRITS on your sample;
 the `grits-run-sample` skill runs these same steps.
 

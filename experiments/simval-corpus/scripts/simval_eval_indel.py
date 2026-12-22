@@ -126,8 +126,9 @@ def window_k25_wcount(raw_npy, outdir):
     return out_path, bins_path, gametes_path
 
 
-def run_inference_indel(data_path, device, ckpt_path, homo_scale=None):
-    """Canonical real-data inference path (matches eval_common.py exactly) --
+def run_inference_indel(data_path, device, ckpt_path, homo_scale=None, bins_path=None):
+    """Canonical real-data inference path, whole-chromosome decode (the only decode; bins_path gives the
+    contigs, see CLAUDE.md "Decoding invariant: whole chromosome only") --
     infer_real_founder_pairs already handles homo_scale adaptively/
     per-window internally (the "unified homo_scale fix" this project already
     landed), no manual kind-based override needed unlike the old model."""
@@ -138,8 +139,10 @@ def run_inference_indel(data_path, device, ckpt_path, homo_scale=None):
     model = GRITSCRFDiploidIndel.load_from_checkpoint(
         str(ckpt_path), map_location=device, strict=False).eval().to(device)
     data = np.load(data_path)
+    bins_path = bins_path or Path(data_path).parent / "raw.npy.bins.tsv"
+    row_bin = hae.row_bin_from_bins(bins_path, data.shape[0], data.shape[1], bin_size=256)
     pred_lo, pred_hi = infer_real_founder_pairs(model, data, K, device=device,
-                                                homo_scale=homo_scale)
+                                                homo_scale=homo_scale, row_bin=row_bin)
     print(f"  windows={pred_lo.shape[0]:,}")
 
     # Release GPU memory NOW, not at process exit. This process stays alive
@@ -203,7 +206,7 @@ def do_align(args):
     import torch
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     pred_lo, pred_hi = run_inference_indel(windowed_npy, device, ckpt_path=args.ckpt,
-                                           homo_scale=args.homo_scale_override)
+                                           homo_scale=args.homo_scale_override, bins_path=bins_path)
     t_infer = time.time()
 
     bed_dir = outdir / "bed"
