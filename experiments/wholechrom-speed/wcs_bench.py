@@ -77,6 +77,7 @@ def main():
     r.add_argument("--profile", action="store_true")
     r.add_argument("--repeat", type=int, default=1)
     r.add_argument("--skip-existing", action="store_true")
+    r.add_argument("--cprofile", action="store_true", help="also write DIR/<case>.cprof.txt (last repeat, top 40)")
     r.add_argument("--set", nargs="*", default=[], help="module attributes to set, NAME=python-literal")
     r.add_argument("cases", nargs="+")
     c = sub.add_parser("compare")
@@ -191,8 +192,20 @@ def main():
             if dev == "cuda":
                 torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
             t0 = time.perf_counter()
+            cp = None
+            if a.cprofile:
+                import cProfile
+                cp = cProfile.Profile(); cp.enable()
             with contextlib.redirect_stdout(io.StringIO()) as buf:
                 lo, hi = tdi.infer_real_founder_pairs(model, data, K, device=dev, row_bin=row_bin, timings=tm, **kw)
+            if cp is not None:
+                if dev == "cuda":
+                    torch.cuda.synchronize()
+                cp.disable()
+                import pstats
+                sio = io.StringIO()
+                pstats.Stats(cp, stream=sio).sort_stats("cumulative").print_stats(40)
+                (out / f"{sl}.cprof.txt").write_text(sio.getvalue())
             if dev == "cuda":
                 torch.cuda.synchronize()
             sec = time.perf_counter() - t0

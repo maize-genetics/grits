@@ -26,7 +26,7 @@ except ImportError:                    # pragma: no cover
     triton = None
 
 ENABLED = True                         # module switch (tests / benchmarks set it False for the torch reference path
-ROW_BYTES = 1 << 28                    # per-chunk budget of the precomputed row inputs (bytes)
+ROW_BYTES = 1 << 26                    # per-chunk budget of the precomputed row emissions (bytes; GPU memory)
 
 
 def available(device):
@@ -59,13 +59,15 @@ if triton is not None:
             la_lo = tl.load(LA + ro * K + lo, mask=ok, other=0.0)
             la_hi = tl.load(LA + ro * K + hi, mask=ok, other=0.0)
             e = tl.load(E + ro.to(tl.int64) * P + PT, mask=ok, other=ninf)
-            r1 = tl.max(M, axis=1)
-            z1 = tl.argmax(M, axis=1, tie_break_left=True)
+            r1, z1 = tl.max(M, axis=1, return_indices=True, return_indices_tie_break_left=True)
             M2 = tl.where(v == z1[:, None], ninf, M)
-            r2 = tl.max(M2, axis=1)
-            z2 = tl.argmax(M2, axis=1, tie_break_left=True)
+            r2, z2 = tl.max(M2, axis=1, return_indices=True, return_indices_tie_break_left=True)
             g = tl.max(r1, axis=0)
-            gi = tl.min(tl.min(tl.where(ok & (M == g), PT, BIG), axis=1), axis=0)
+            # first pair index holding the global max: within founder x's row the pair index grows with z, so
+            # it is pt(x, z1[x]) of the rows whose maximum is g
+            xa = tl.minimum(ar, z1)
+            xb = tl.maximum(ar, z1)
+            gi = tl.min(tl.where((ar < K) & (r1 == g), xa * K - (xa * (xa - 1)) // 2 + (xb - xa), BIG), axis=0)
             # A[x, y] = best {x, z} with z != y; rows (u) and columns (v) views
             hit_r = z1[:, None] == v
             A_r = tl.where(hit_r, r2[:, None], r1[:, None])

@@ -2139,8 +2139,16 @@ def hap_decode_sequences(model, seqs, flags, device, hybrid=True, peel_cfg=None,
     if graph is None:                                       # CUDA graphs on GPU (launch-bound long row loops)
         graph = _GRAPH_DEFAULT and torch.device(device).type == "cuda"
     L = max(len(d["c"]) for d in seqs)
-    pad = lambda x: torch.cat([x, x[-1:].expand(L - len(x), *x.shape[1:])]) if len(x) < L else x
-    st = {k: torch.stack([pad(d[k]) for d in seqs]).to(device) for k in seqs[0]}
+    st = {}
+    for k in seqs[0]:                                      # each sequence padded to L by repeating its last row
+        x0 = seqs[0][k]
+        buf = torch.empty((len(seqs), L) + tuple(x0.shape[1:]), dtype=x0.dtype, device=device)
+        for i, d in enumerate(seqs):
+            m = len(d[k])
+            buf[i, :m].copy_(d[k])
+            if m < L:
+                buf[i, m:] = buf[i, m - 1]
+        st[k] = buf
     valid = torch.tensor(np.stack([np.arange(L) < len(d["c"]) for d in seqs]), device=device)
     pf = dict(ll=st["ll"], lw=st.get("lw"), log_g=st["log_g"], log_1mg=st["log_1mg"],
               lq=(st["lq0"], st["lq1"]) if "lq0" in st else None,
