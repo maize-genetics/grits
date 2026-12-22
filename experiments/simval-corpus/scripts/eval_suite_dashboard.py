@@ -106,7 +106,7 @@ def gw_seconds(path):
     return clean(t.iloc[0]) if len(t) else None
 
 
-DEFAULT_BASELINE = "wo_wholechrom_peel"           # 2026-12-21: whole-chromosome decode only (the per-window decode was removed; CLAUDE.md "Decoding invariant: whole chromosome only") + peel on the whole-chromosome lattice, factorised, preset placedfix_hetdel_hs_peel. Was peel_hs (per-window + peel, kept for comparison). Also the default of eval_suite.py dashboard / report_card.sh
+DEFAULT_BASELINE = "wo_wholechrom_peel"           # 2026-12-21: whole-chromosome decode only (the per-window decode was removed; CLAUDE.md "Decoding invariant: whole chromosome only") + peel on the whole-chromosome lattice, factorised, preset placedfix_hetdel_hs_peel. Was peel_hs (per-window + peel, kept for comparison). Also the default of eval_suite.py dashboard / report_card.sh. Accepted as the new maize baseline by the project owner on 2026-12-22 (including its small regressions)
 
 
 def build(reg, baseline=DEFAULT_BASELINE, dest=OUT / "dashboard.html"):

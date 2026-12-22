@@ -39,8 +39,9 @@ speed", "just for a quick test" or "just for this species") requires an explicit
   accuracy by name 84.9% -> 90.3%, real deep-vine split-half agreement +2 to +8 points, about half the founder
   changes (42.5 -> 24.0 per chromosome per parent).
 - 2026-12-21 the owner and colleagues decided: "We should only be doing the full chromosome decode". The per-window
-  decode was removed (branch `local/wholechrom-only`; results in `results/wholechrom_only/RESULTS.md` of the
-  workdir). Earlier per-window results are reproducible only from commit `f0662cb` or older.
+  decode was removed (branch `wholechrom-only`; validation tables in that branch's pull request description).
+  Earlier per-window results are reproducible only from commit `f0662cb` or older. 2026-12-22 the owner accepted
+  the new maize baseline (whole chromosome + peel; eval-suite default `wo_wholechrom_peel`).
 
 **What is and is not affected.**
 - The ENCODER still runs on 512-row windows (and its per-window heads: crossover estimate, affinity prior, OOD
@@ -53,7 +54,7 @@ speed", "just for a quick test" or "just for this species") requires an explicit
   one row), K=88 and grape K=61 (0 differing rows)); `hap_decode="lattice"` runs the full lattice for checks.
   Chromosomes are batched to the GPU memory automatically (`_wholechrom_batches`, CPU backpointers if one is too big).
 - Peel (second pass on hybrids): maize keeps the preset's peel on the whole-chromosome lattice (`preset=
-  "placedfix_hetdel_hs_peel"`; better than no peel on every maize hybrid class, results/wholechrom_only); grape uses
+  "placedfix_hetdel_hs_peel"`; better than no peel on every maize hybrid class, see the `wholechrom-only` pull request); grape uses
   no peel (peel tuned on maize doubles false founder changes on grape). The depth level is always taken from the
   sample's own row density, never from a user parameter.
 - Speed: the decode walks each chromosome's rows in sequence, so time grows with depth (maize 1x hybrid ~10-15 min,
