@@ -24,7 +24,7 @@ S=/path/to/grits/.claude/skills/grits-run-sample/scripts
 | Resource | Variable | Notes |
 |---|---|---|
 | GRITS code | — | `git clone https://github.com/maize-genetics/grits`, on a branch containing this guide (the decode needs preset `placedfix_hetdel_hs_peel`). |
-| ropebwt3 | `GRITS_ROPEBWT3` | Build [maize-genetics/ropebwt3-phg](https://github.com/maize-genetics/ropebwt3-phg) branch `develop` with `make`. Older builds lack `--err-noclip`. |
+| ropebwt3 | `GRITS_ROPEBWT3` | Build [maize-genetics/ropebwt3-phg](https://github.com/maize-genetics/ropebwt3-phg) branch `develop` with `make`. Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (develop `a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
 | FM-index of the founder assemblies | `GRITS_INDEX` | `.fmd`, with `.fmd.ssa` and `.fmd.len.gz` beside it (~8 GB for maize). For maize, copy the lab's v2 25-founder index; for anything else, build one (section 2). |
 | Reference assembly name | `GRITS_REF_PREFIX` | the assembly the lift and BED coordinates are relative to. Default `B73`. |
 | Lift | `GRITS_LIFT` | ask the lab for its copy, or build it from the index (section 2), ~4 min, 10 GB RAM. It must be `-k 50 -s 200`. |
