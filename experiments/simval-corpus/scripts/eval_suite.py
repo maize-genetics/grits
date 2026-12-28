@@ -454,7 +454,7 @@ def main():
     gr.add_argument("--gw-version", default="v2", choices=["v1", "v2"])
     db = sub.add_parser("dashboard", help="write dashboard.html (and the detailed report.html)")
     db.add_argument("--baseline", default=None,
-                    help="default: eval_suite_dashboard.DEFAULT_BASELINE (peel_hs)")
+                    help="default: eval_suite_dashboard.DEFAULT_BASELINE (wo_wholechrom_peel)")
     db.add_argument("--out", default=str(OUT / "dashboard.html"))
     db.add_argument("--no-report", action="store_true", help="skip rebuilding report.html")
     a = ap.parse_args()

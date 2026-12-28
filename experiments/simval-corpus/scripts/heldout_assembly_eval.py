@@ -330,6 +330,17 @@ def run_inference(data_path, device, ckpt_path=AFFINITY_CKPT, batch_size=128, nu
     return np.concatenate(all_pi, axis=0), np.concatenate(all_pj, axis=0)  # each [N_windows, T]
 
 
+def row_bin_from_bins(bins_path, n_windows, window_size=WINDOW_SIZE, bin_size=256):
+    """[n_windows, window_size] int64 row_bin (bp position + contig index << 40) of a windowed model input, from
+    the same layout as load_contig_layout. The decode is whole-chromosome only (CLAUDE.md, "Decoding invariant:
+    whole chromosome only") and needs it for every call of infer_real_founder_pairs."""
+    layout = load_contig_layout(bins_path, window_size, bin_size)
+    rb = np.concatenate([np.asarray(pos, np.int64) + (ci << 40) for ci, (_c, pos, _n) in enumerate(layout)])
+    if rb.size != n_windows * window_size:
+        raise ValueError(f"{bins_path}: layout has {rb.size // window_size} windows, model input {n_windows}")
+    return rb.reshape(n_windows, window_size)
+
+
 def load_contig_layout(bins_path, window_size=WINDOW_SIZE, bin_size=256):
     """Independently recompute the same per-contig window layout
     ropebwt_npy_to_matrix.py's windowing loop produces (contiguous

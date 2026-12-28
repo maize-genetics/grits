@@ -11,7 +11,7 @@ the **promoted** pipeline, exactly as it was evaluated, on a user's reads:
 
 ```
 FASTQ ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-          (ropebwt3 refmap, ~3 min/0.1x)           (GPU, ~1-2 min)                          (~45 min)
+          (ropebwt3 refmap, ~3 min/0.1x)    (GPU, ~1 min at 0.1x, 5-15 min at 1x)          (~45 min)
 ```
 
 The three scripts in `scripts/` reproduce the promoted evaluation byte-for-byte (verified on held-out
@@ -68,11 +68,20 @@ LD_LIBRARY_PATH=$GRITS_LD $GRITS_PY scripts/decode_sample.py --dir OUTDIR --samp
 (`source scripts/grits.env` first to get `$GRITS_PY`/`$GRITS_LD`.)
 
 - Needs a GPU with about 30 GB free for a 1x sample (less at 0.1x). If memory is short, use `--batch-size 64`.
+- Time (decode step, GPU): a few seconds at 0.1x and about 10-15 s at 1x (fused GPU row recursions, needs Triton,
+  which comes with the CUDA builds of torch; without it the same calls take ~5-10 min at 1x). A busy shared GPU
+  can make it several times slower.
   On a shared machine with `scripts/gpu_slot.sh` in the GRITS workdir, prefix the command with
   `gpu_slot.sh -m 32` so it waits for a GPU with room. `--device cpu` works but is slow.
 - The sample name must not contain `_chr`; the VCF step splits file names on it.
 - Writes `OUTDIR/bed/NAME_<chrom>_imputed.bed`, one file per chromosome, `OUTDIR/decode_summary.txt`
   (routing line, then calls and heterozygous fraction per chromosome) and the full log `OUTDIR/decode.log`.
+
+**Whole-chromosome decode only.** The model scores 512-row windows, but the decode is always one path per
+chromosome; there is no per-window option, and per-window decoding was removed on purpose (2026-12-21). Never
+add a per-window mode, default or fallback (also not "for speed" or "to test"), and never hand-roll a decode loop:
+call `decode_sample.py` / `infer_real_founder_pairs`. See the repo's `CLAUDE.md`, section "Decoding invariant:
+whole chromosome only". If a decode is slow or runs out of memory, lower `--batch-size`; do not switch the decode.
 
 **Routing.** The decode first decides whether the sample is a hybrid and prints a line like
 `route: disj=0.47 p90=0.35 hybrid=True in_panel=True` (also the first line of `decode_summary.txt`). Non-hybrids (inbreds and RILs) are restricted to

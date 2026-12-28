@@ -111,33 +111,53 @@ class TestHapSwitchSynthetic(unittest.TestCase):
 
 
 class TestHapSwitchInference(unittest.TestCase):
+    """hap_switch reaches the whole-chromosome decode (the only decode): the full pair lattice sees the scaled
+    switch-count matrix (model.decode_nsw()), the default factorised decode sees the scalars (model._hs_scalars);
+    off == unit weights; non-hybrids untouched."""
+
+    @staticmethod
+    def _spies(m, seen):
+        rl, rf = tdi._viterbi_wholechrom, tdi.hap_decode_sequences
+
+        def lat(model, *a, **k):
+            seen.append(("lattice", model.decode_nsw()))
+            return rl(model, *a, **k)
+
+        def fac(model, *a, **k):
+            seen.append(("factor", getattr(model, "_hs_scalars", None)))
+            return rf(model, *a, **k)
+        return mock.patch.object(tdi, "_viterbi_wholechrom", lat), mock.patch.object(tdi, "hap_decode_sequences", fac)
+
     def test_off_and_unit_identical_and_hybrid_only(self):
         m, (data, rb) = _model(), _data()
         seen = []
-        real = tdi.crf_viterbi_prior
-
-        def spy(emis, c, nsw, *a, **k):
-            seen.append(nsw)
-            return real(emis, c, nsw, *a, **k)
-        with _route(True), mock.patch.object(tdi, "crf_viterbi_prior", spy):
-            off = infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb)
-            unit = infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb,
-                                            hap_switch=dict(one=1.0, two=1.0))
-            on = infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb,
-                                          hap_switch=dict(one=0.01, two=0.01))
-        self.assertIsNone(getattr(m, "_nsw_dec", None))
-        for x, y in zip(off, unit):
-            np.testing.assert_array_equal(x, y)
-        self.assertTrue(all(x is m.nsw_pair for x in seen[:2]))
-        self.assertTrue(torch.all(seen[-1][m.nsw_pair == 1] == 0.01))
-        seen.clear()
-        with _route(False), mock.patch.object(tdi, "crf_viterbi_prior", spy):
-            off_h = infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb)
-            on_h = infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb,
-                                            hap_switch=dict(one=0.01, two=0.01))
-        for x, y in zip(off_h, on_h):
-            np.testing.assert_array_equal(x, y)
-        self.assertTrue(all(x is m.nsw_pair for x in seen))
+        p1, p2 = self._spies(m, seen)
+        for hd in ("lattice", None):
+            seen.clear()
+            kw = dict(device="cpu", route=True, row_bin=rb, hap_decode=hd)
+            with _route(True), p1, p2:
+                off = infer_real_founder_pairs(m, data, 5, **kw)
+                unit = infer_real_founder_pairs(m, data, 5, hap_switch=dict(one=1.0, two=1.0), **kw)
+                infer_real_founder_pairs(m, data, 5, hap_switch=dict(one=0.01, two=0.01), **kw)
+            self.assertIsNone(getattr(m, "_nsw_dec", None))
+            for x, y in zip(off, unit):
+                np.testing.assert_array_equal(x, y)
+            if hd == "lattice":
+                self.assertTrue(all(x is m.nsw_pair for _, x in seen[:2]))
+                self.assertTrue(torch.all(seen[-1][1][m.nsw_pair == 1] == 0.01))
+            else:
+                self.assertEqual([x for _, x in seen[:2]], [None, (1.0, 1.0)])
+                self.assertEqual(seen[-1][1], (0.01, 0.01))
+            seen.clear()
+            with _route(False), p1, p2:
+                off_h = infer_real_founder_pairs(m, data, 5, **kw)
+                on_h = infer_real_founder_pairs(m, data, 5, hap_switch=dict(one=0.01, two=0.01), **kw)
+            for x, y in zip(off_h, on_h):
+                np.testing.assert_array_equal(x, y)
+            if hd == "lattice":
+                self.assertTrue(all(x is m.nsw_pair for _, x in seen))
+            else:
+                self.assertTrue(all(x is None for _, x in seen))
 
     def test_heldout_only_skips_in_panel_hybrids(self):
         m, (data, rb) = _model(), _data()
@@ -148,15 +168,14 @@ class TestHapSwitchInference(unittest.TestCase):
                 r["hybrid"], r["in_panel"] = True, in_panel
                 return r
             seen = []
-            rv = tdi.crf_viterbi_prior
-
-            def spy(emis, c, nsw, *a, **k):
-                seen.append(nsw)
-                return rv(emis, c, nsw, *a, **k)
-            with mock.patch.object(tdi, "route_real_sample", f), mock.patch.object(tdi, "crf_viterbi_prior", spy):
+            p1, p2 = self._spies(m, seen)
+            with mock.patch.object(tdi, "route_real_sample", f), p1, p2:
+                infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb, hap_decode="lattice",
+                                         hap_switch=dict(one=0.5, two=0.5, heldout_only=True))
                 infer_real_founder_pairs(m, data, 5, device="cpu", route=True, row_bin=rb,
                                          hap_switch=dict(one=0.5, two=0.5, heldout_only=True))
-            self.assertEqual(seen[0] is not m.nsw_pair, expect_on)
+            self.assertEqual(seen[0][1] is not m.nsw_pair, expect_on)
+            self.assertEqual(seen[1][1] is not None, expect_on)
 
     def test_needs_route(self):
         m, (data, rb) = _model(), _data()

@@ -6,8 +6,9 @@ import numpy as np
 import torch
 
 import python.crf.train_diploid_indel as tdi
-from python.crf.train_diploid_indel import (GRITSCRFDiploidIndel, infer_real_founder_pairs, peel_decode,
+from python.crf.train_diploid_indel import (GRITSCRFDiploidIndel, infer_real_founder_pairs,
                                             peel_for_sample, phase_pair_path)
+from python.crf.train_diploid_indel import _peel_decode_window as peel_decode     # window-level primitive
 
 WORK = os.environ.get("GRITS_WORKDIR", "/nonexistent-GRITS_WORKDIR-unset")
 CKPT = f"{WORK}/indel_baseline/checkpoints/v6cfullfe-stage2B/last.ckpt"
@@ -114,12 +115,13 @@ class TestPeelInference(unittest.TestCase):
         for x, y in zip(off, unit):
             np.testing.assert_array_equal(x, y)
         calls = []
-        real = tdi.peel_decode
+        real = tdi.hap_decode_sequences
 
-        def spy(*a, **k):
-            calls.append(1)
-            return real(*a, **k)
-        with mock.patch.object(tdi, "peel_decode", spy):
+        def spy(model, seqs, flags, device, hybrid=True, peel_cfg=None, *a, **k):
+            if peel_cfg is not None:
+                calls.append(1)
+            return real(model, seqs, flags, device, hybrid, peel_cfg, *a, **k)
+        with mock.patch.object(tdi, "hap_decode_sequences", spy):
             with _route(False):
                 infer_real_founder_pairs(m, data, 4, peel=dict(beta=0.2), **kw)
             self.assertEqual(len(calls), 0)
