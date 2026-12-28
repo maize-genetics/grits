@@ -2,7 +2,8 @@
 
 Written 16 December 2026, updated 18 December 2026 (new grape model and decode settings: section R, read it
 first) and 21 December 2026 (**decoding is whole-chromosome only**: the 512-row window decode and mode `grape61` were
-removed; the maize modes now decode whole chromosomes without peel; see "21 December" below). Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
+removed; the maize modes now decode whole chromosomes without peel; see "21 December" below) and 28 December 2026
+(ropebwt3-phg `a96d921`: refmap hits in sorted order by default and `--no-tsv`; new checksums in section 8). Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
 (skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
 **inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
 
@@ -146,7 +147,8 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Item | Version we used | Notes |
 |---|---|---|
-| ropebwt3-phg | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
+| ropebwt3-phg, current (28 Dec 2026) | `develop` at `a96d921` ("Merge pull request #15 … refmap-speed-integration") or later; prints `3.10-r281` | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
+| ropebwt3-phg, earlier runs (sections 0, 6 and the earlier checksums) | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
 | GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
 | GRITS, current (21 Dec 2026) | local branch `local/wholechrom-only` (stacked on `grape-decode-modes` `f0662cb`; GitHub name pending) | Whole-chromosome decode only (the window decode is removed); factorised pair decode by default. Reproduces the `grape61_v2wgs` checksums of section 8 byte for byte (measured 21 Dec). |
 | GRITS, earlier modes (window decode; only up to `f0662cb`) | branch `local/grape-training-set` (on GitHub: `grape-training-set`), commit `01b30dd` (16 Dec 2026), forked from `develop` at `c45d807` | The decode path (`train_diploid_indel.py`) differs from `develop` only by options that are off by default (posterior, xo_gap, training row mask). Checked by result, not only by reading: maize-model decodes with this branch and with an older `develop`-based checkout (`52b5c57`) are byte-identical on 6 of 6 sample x mode tests. `ropebwt_npy_to_matrix.py` and `bed_io/bed.py` are the same as on `develop`. Inferred, not run: `develop` (`c45d807` or later) should give the same calls for both models, since the extra code is off by default; we did not decode on a plain `develop` checkout. |
@@ -176,9 +178,15 @@ the last name field is a copy counter), so they are given as one input file with
   --ps4g=<aln>/reads.ps4g --bin-size=256 --npy=<aln>/reads.npy --anchor-dist-npy --anchor-dist-thresh=2000 \
   --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1 \
   --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1 \
-  --filter-stats --err-stats \
-  <index_dir>/pan.fmd <reads> 2> <aln>/refmap.log | gzip -1 > <aln>/refmap.tsv.gz
+  --filter-stats --err-stats --no-tsv \
+  <index_dir>/pan.fmd <reads> 2> <aln>/refmap.log
 ```
+
+Since 28 December 2026 this needs ropebwt3-phg `develop` at `a96d921` or later (PR #15): `--no-tsv` is new there,
+and refmap now lists each read's hits in sorted (sequence, position) order by default, which changes the read matrix
+slightly (section 8). To reproduce matrices and calls made with earlier builds (everything in sections 0 and 6, and
+the "earlier" checksums of section 8) byte for byte, add `--original-hit-order`; to get the per-read table again,
+leave out `--no-tsv` and write stdout to a file (`| gzip -1 > <aln>/refmap.tsv.gz`, as before).
 
 Every option, what it does, and the program default:
 
@@ -205,7 +213,9 @@ Every option, what it does, and the program default:
 | `--min-core-len=100` | exact core of the read must be at least 100 bp | **0 = off** |
 | `--err-noclip` | count edits per base, read ends not free | **off** (legacy event count) |
 | `--err-max-events=1` | reject reads with more than 1 edit against the carrier | **off** |
-| `--filter-stats`, `--err-stats` | extra columns in `refmap.tsv.gz` only; matrix unchanged | off |
+| `--filter-stats`, `--err-stats` | extra columns in the per-read table only (none is written with `--no-tsv`); matrix unchanged; kept so the option set is the one of all earlier runs | off |
+| `--no-tsv` | do not write the per-read table to stdout; nothing after the alignment reads it (read counts by status are in `refmap.log`, line `rows by status`). It implies `--filter-early` (reads failing `--min-core-len` / `--err-max-events` are rejected before they are located; faster); the npy / ps4g output is byte-identical with and without it (measured, section 8) | off (table written) |
+| hit order | sorted (sequence, position), independent of the index's SA sampling; `--original-hit-order` gives the order of builds before `a96d921` | sorted (since `a96d921`) |
 
 Options we do **not** use: `--label-bed` (training labels only; writes the last two npy columns), `--paired`,
 `--max-locate` (left at 256), `--kmer`, `--two-flank`, `--walk`.
@@ -323,7 +333,9 @@ no-filter run (medians per sample).
 - **Threads (refmap):** none. `reads.npy`, `refmap.tsv` and ps4g body are byte-identical for `-t 1, 4, 8`
   (sample sim00002, Y52212315 family) and match your `-t 16` run (all 40 samples). Measured.
 - **Binary build:** your binary and ours print the same version and give identical output; refmap code is unchanged
-  from `ca21f5f` to the develop tip `40f341d`. A different refmap commit may change results.
+  from `ca21f5f` to `40f341d`. From `a96d921` (28 Dec 2026) refmap's default hit order changed (sorted); this changes
+  a small share of matrix rows and calls (section 8). `--original-hit-order` with `a96d921` reproduces the `ca21f5f`
+  matrices byte for byte (measured on both example samples). The version string (`3.10-r281`) did not change.
 - **CPU vs GPU decode:** ties in the decoder are broken by tiny floating-point differences, so a CPU and a GPU decode
   of the same input differ at a small share of rows (2.3% on a real sample earlier; 0.02% of rows (1 of 4,614), BED md5 differs on sim00002 with the
   grape model, measured). Same device and same code reproduce byte for byte (all of section 6 did). Our reference:
@@ -346,6 +358,46 @@ no-filter run (medians per sample).
 
 
 ## 8. Checksums to confirm you reproduce us
+
+**Current (28 December 2026): ropebwt3-phg `a96d921`, step 1 as in section 3 (sorted hits, `--no-tsv`), GRITS
+`develop` (whole-chromosome decode only), `run_grits_grape.sh` of this package; grape model on GPU (H200), maize
+model on CPU with 2 threads; measured.** The npy / ps4g files are the same with and without `--no-tsv` (byte-identical,
+both samples).
+
+| Sample | Item | Value |
+|---|---|---|
+| test_F235xDVIT2027xHP1_F2 / sim00001 | `reads.npy` shape, md5 | (7472, 185), `f3a0d1d3e236c501b9127d714d9ac4c3` |
+| | `reads.npy.bins.tsv` md5 | `a7b5c8566e0d0743a61667e7d840a4be` |
+| test_F235xDVIT2027xY52212315_F2 / sim00002 | `reads.npy` shape, md5 | (4617, 185), `04ce1901f67b197b13ad6d0066365318` |
+| | `reads.npy.bins.tsv` md5 | `199c0a3b5b16870597c4be5844258d23` |
+
+| Sample | Mode | route line | `calls.tsv` md5 | BED md5 | segments |
+|---|---|---|---|---|---|
+| sim00001 | grape61_v2wgs | `disj=0.6339 p90=0.532 hybrid=True in_panel=False` | `25260b3697ca780b8641ac1ec64d892a` | `5831d26ae206615a786f23e8773f0af5` | 181 |
+| sim00001 | maize_best25 | `disj=0.4954 p90=0.636 hybrid=True in_panel=False` | `7d5abb1eefac7a683e63b966d5133669` | `4d457c83a9167109223e3b0a9800ce96` | 115 |
+| sim00002 | grape61_v2wgs | `disj=0.7582 p90=0.196 hybrid=True in_panel=True` | `350fec9513931847b7430679fbb29987` | `b90261b3201e5c8a6d93b6df27baa9f7` | 42 |
+| sim00002 | maize_best25 | `disj=0.6531 p90=0.359 hybrid=True in_panel=True` | `cb0e331e07ce522aa6f46c72cc429a91` | `3265b29147557cd7cd29c90ab27fd5d7` | 35 |
+| sim00002 | maize_parents (6 haplotypes) | `disj=0.4857 p90=0.147 hybrid=True in_panel=True` | `082a1ff3cafeff95dda590977b5e8d29` | `31075b2d146472d187a43601a968661a` | 33 |
+
+What changed against the `ca21f5f` alignment (same decode code; measured). Control: the same GRITS code on the
+`ca21f5f`-identical alignment (`a96d921` with `--original-hit-order`) reproduces every "current code (21 Dec)"
+checksum further below byte for byte, so all differences come from the hit order.
+
+- Read matrix: sim00001 7,458 -> 7,472 rows (7,439 rows identical in position and values, 19 dropped, 33 new);
+  sim00002 4,614 -> 4,617 (4,607 identical, 7 dropped, 10 new). Reads by status (`refmap.log`): sim00001 PLACED
+  143,670 -> 143,908, FILTERED 17,343 -> 17,106, UNPLACED 1 -> 0; sim00002 PLACED 26,615 -> 26,637, FILTERED 2,366 ->
+  2,344; EXACT and MULTI unchanged.
+- Calls (rows with the same position and pair; positions called in both runs whose call differs): sim00001 grape
+  7,297 rows identical, 55 of 2,513 positions differ; maize_best25 6,891 rows, 192 positions (its per-chromosome
+  founder select-down reacts to the matrix, section 7); sim00002 grape 4,601 rows, 7 of 2,234 positions;
+  maize_best25 4,606, 3; maize_parents 4,601, 5.
+- Accuracy (scorer of section 6; per amplicon marker, by name / identical sequence; before -> after): sim00001 grape
+  49.45 / 79.64 -> 49.45 / 79.64 (founder changes called 162 -> 161), maize_best25 46.87 / 72.41 -> 46.85 / 72.07
+  (false changes 71 -> 68); sim00002 grape 95.21 / 99.38 -> 95.30 / 99.43 (changes 24 -> 23, 32 true), maize_best25
+  93.37 / 98.05 -> 93.35 / 98.03, maize_parents 95.27 / 97.97 -> 95.24 / 97.95. All within +-0.1 points by name.
+
+The tables below were made with refmap before `a96d921` (`ca21f5f`); reproduce them with `--original-hit-order`
+added to step 1.
 
 **Earlier modes (512-row window decode + peel; reproducible only with GRITS `f0662cb`, script of that commit).**
 From our exact-settings run (same files the script `run_grits_grape.sh` produced on its end-to-end test). `BED` is

@@ -25,7 +25,8 @@ MODEL=${MODEL:-grape61_v2wgs}            # grape61_v2wgs = RECOMMENDED (18 Dec 2
 PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated haplotype names, e.g.
                                          # Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2
 # ---------------- software and data (edit) ----------------
-RB3=${RB3:-<ropebwt3>}                   # ropebwt3-phg binary (develop, commit ca21f5f or later; refmap code unchanged to 40f341d)
+RB3=${RB3:-<ropebwt3>}                   # ropebwt3-phg binary: develop at a96d921 or later (needs --no-tsv; sorted hits by
+                                         #   default). Add --original-hit-order to step 1 to reproduce pre-a96d921 matrices
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
 GRITS_REPO=${GRITS_REPO:-<grits_repo>}   # GRITS checkout (folder that contains src/python/crf/train_diploid_indel.py);
                                          # grape61_v2wgs needs branch grape-decode-modes (commit in EXACT_PARAMETERS.md)
@@ -52,14 +53,15 @@ case $MODEL in grape61_v2wgs|maize_best25|maize_parents) ;;
   *) echo "MODEL must be grape61_v2wgs, maize_best25 or maize_parents" >&2; exit 2;; esac
 [ "$DEVICE" = auto ] && { case $MODEL in grape61_v2wgs) DEVICE=gpu;; *) DEVICE=cpu;; esac; }
 
-# 1. align (standard grape refmap settings; every option is explained in EXACT_PARAMETERS.md)
+# 1. align (standard grape refmap settings; every option is explained in EXACT_PARAMETERS.md). --no-tsv: the per-read
+#    table is not used by any later step, so it is not written (read counts by status are in refmap.log)
 if [ ! -s "$A/reads.npy" ]; then
   "$RB3" refmap -M -t "$THREADS" -l 19 --ref-prefix=PN40024-T2T_ --lift="$INDEX_DIR/pan.k50_s200.lift" --max-occ=-1 \
     --ps4g="$A/reads.ps4g" --bin-size=256 --npy="$A/reads.npy" --anchor-dist-npy --anchor-dist-thresh=2000 \
     --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1 \
     --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1 \
-    --filter-stats --err-stats \
-    "$INDEX_DIR/pan.fmd" "$READS" 2> "$A/refmap.log" | gzip -1 > "$A/refmap.tsv.gz"
+    --filter-stats --err-stats --no-tsv \
+    "$INDEX_DIR/pan.fmd" "$READS" 2> "$A/refmap.log"
 fi
 
 # 2. founders offered + 512-row windows (the decode folder must be named after the sample: BED names use it)
