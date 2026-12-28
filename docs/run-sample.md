@@ -9,7 +9,7 @@ chromosome it calls which *pair* of founders the sample's two haplotypes look mo
 
 ```
 reads.fq.gz ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-             ropebwt3 refmap, CPU                       GPU, ~10 s (0.1x) to ~1 min (1x)           ~45 min
+             phg-ropewalk refmap, CPU                   GPU, ~10 s (0.1x) to ~1 min (1x)           ~45 min
              ~3 min at 0.1x, ~20 min at 1x (8 threads)
 ```
 
@@ -24,7 +24,7 @@ S=/path/to/grits/.claude/skills/grits-run-sample/scripts
 | Resource | Variable | Notes |
 |---|---|---|
 | GRITS code | — | `git clone https://github.com/maize-genetics/grits`, on a branch containing this guide (the decode needs preset `placedfix_hetdel_hs_peel`). |
-| ropebwt3 | `GRITS_ROPEBWT3` | Build [maize-genetics/ropebwt3-phg](https://github.com/maize-genetics/ropebwt3-phg) branch `develop` with `make`. Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (develop `a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
+| phg-ropewalk | `GRITS_PHG_ROPEWALK` | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg) branch `develop` with `make`; the binary is `phg-ropewalk` (called `ropebwt3` before the rename). Use `develop` at or after the rename, `[PLACEHOLDER: rename merge commit]`, which includes `a96d921` (sorted hits, `--no-tsv`). The old variable name `GRITS_ROPEBWT3` is still read (deprecated). Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (develop `a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
 | FM-index of the founder assemblies | `GRITS_INDEX` | `.fmd`, with `.fmd.ssa` and `.fmd.len.gz` beside it (~8 GB for maize). For maize, copy the lab's v2 25-founder index; for anything else, build one (section 2). |
 | Reference assembly name | `GRITS_REF_PREFIX` | the assembly the lift and BED coordinates are relative to. Default `B73`. |
 | Lift | `GRITS_LIFT` | ask the lab for its copy, or build it from the index (section 2), ~4 min, 10 GB RAM. It must be `-k 50 -s 200`. |
@@ -66,7 +66,7 @@ You need one FASTA per founder assembly. Building is incremental, one assembly a
 genome takes about 12-15 min and 45-55 GB RAM, so a 25-assembly panel takes about 6 h.
 
 ```bash
-R=/path/to/ropebwt3-phg/ropebwt3
+R=/path/to/PHG-Ropewalk/phg-ropewalk
 REF=B73                                  # reference assembly name; also export GRITS_REF_PREFIX=$REF
 ASM="B73 B97 CML103 ..."                 # all assembly names, reference first; this order is the founder order
 
@@ -97,7 +97,7 @@ Every path is read from `$S/grits.env`, which has no built-in values. Either exp
 file, fill it in and point `GRITS_ENV` at the copy:
 
 ```bash
-export GRITS_ROPEBWT3=/path/to/ropebwt3-phg/ropebwt3
+export GRITS_PHG_ROPEWALK=/path/to/PHG-Ropewalk/phg-ropewalk   # old name GRITS_ROPEBWT3 still read
 export GRITS_INDEX=/path/to/maizeFastaIndex_SampleContig_v2.fmd
 export GRITS_LIFT=/path/to/k50_s200.lift
 export GRITS_REF_PREFIX=B73                          # the reference assembly's name in the index
@@ -206,7 +206,7 @@ Then try a simulated F1 of two assemblies.
 
 | Symptom | Fix |
 |---|---|
-| `check_setup.sh`: ropebwt3 too old | build ropebwt3-phg `develop` |
+| `check_setup.sh`: phg-ropewalk too old | build PHG-Ropewalk `develop` |
 | `the index has N assemblies but the checkpoint was trained for 25` | rebuild the index from at most 25 assemblies |
 | `no contigs named <REF>_* in the index` (check_setup) | set `GRITS_REF_PREFIX` to the reference assembly's name |
 | `input width ... does not match` | re-run `align_sample.sh` into a fresh directory |

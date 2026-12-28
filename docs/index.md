@@ -79,7 +79,7 @@ npm run tauri build
 ## Documentation Files
 
 ### [Run GRITS on your own sample](./run-sample.md)
-The promoted pipeline, by hand: FASTQ reads → ropebwt3 refmap → model decode → per-chromosome BED of
+The promoted pipeline, by hand: FASTQ reads → phg-ropewalk refmap → model decode → per-chromosome BED of
 founder pairs (and optionally a VCF). Covers required resources, setup, outputs and expected accuracy.
 Claude Code users can use the `grits-run-sample` skill instead.
 

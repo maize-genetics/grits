@@ -1,25 +1,25 @@
 """
-Convert a ropebwt3-phg PS4G/numpy export (`refmap --npy=... --ps4g=... --label-bed=...`,
-branch `worktree-refmap-ps4g-numpy` of maize-genetics/ropebwt3-phg) into the standard
+Convert a PHG-Ropewalk (formerly ropebwt3-phg) PS4G/numpy export (`phg-ropewalk refmap --npy=...
+--ps4g=... --label-bed=...`; first added on branch `worktree-refmap-ps4g-numpy` of ropebwt3-phg) into the standard
 grits training-matrix contract consumed by `crf/eval.py` / `crf/train_haploid.py` /
 `crf/train_diploid.py` (`make_splits` / `make_diploid_splits`).
 
 The two formats differ in three load-bearing ways (not just a dtype cast):
-  1. dtype: ropebwt3-phg writes int32; grits expects int8 (read-counts clipped to [0,127],
+  1. dtype: PHG-Ropewalk writes int32; grits expects int8 (read-counts clipped to [0,127],
      matching the convention already used by `cross/build_training_data.py`).
-  2. shape: ropebwt3-phg's `.npy` is FLAT — one row per (contig, bin, gameteSet), with a
+  2. shape: PHG-Ropewalk's `.npy` is FLAT — one row per (contig, bin, gameteSet), with a
      companion `<npy>.bins.tsv` (row -> contig, bin) and `<npy>.gametes.tsv` (column -> founder
      name). grits expects PRE-WINDOWED `[N, window_size, K+2]` blocks. This script groups rows
      by contig (bins.tsv is already sorted contig-then-bin) and slices consecutive
      `window_size`-row chunks, matching the same non-collapsed, row-not-position windowing
      convention the external `extract_windows_single.py` scripts use for the maize/cassava
      training sets, dropping a trailing partial window per contig.
-  3. unknown-label sentinel: ropebwt3-phg writes `-1` for unlabeled bins (a standard,
+  3. unknown-label sentinel: PHG-Ropewalk writes `-1` for unlabeled bins (a standard,
      tool-agnostic missing-value convention). grits' `PreWindowedHaploidDataset`/`make_splits`
      silently mis-handles `-1` as founder-index 0 (`np.clip(labels, 0, K)`), NOT as the CRF's
      real "unknown" state (index `K`) — so this script remaps `-1 -> K` explicitly.
 
-This fix is deliberately kept downstream (here), not pushed into ropebwt3-phg's exporter: the
+This fix is deliberately kept downstream (here), not pushed into PHG-Ropewalk's exporter: the
 windowing size and the unknown-state encoding are grits-CRF-specific choices, and even grits
 itself keeps windowing external to its own PS4G parser.
 
@@ -78,9 +78,9 @@ import pandas as pd
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="ropebwt3-phg PS4G/npy -> grits training matrix")
+    p = argparse.ArgumentParser(description="PHG-Ropewalk (formerly ropebwt3-phg) PS4G/npy -> grits training matrix")
     p.add_argument("--npy", required=True,
-                   help="ropebwt3-phg --npy export (int32, [n_rows, K+2]).")
+                   help="phg-ropewalk refmap --npy export (int32, [n_rows, K+2]).")
     p.add_argument("--bins", required=True,
                    help="Companion <npy>.bins.tsv (row, contig, bin).")
     p.add_argument("--gametes", default=None,

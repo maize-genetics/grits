@@ -1,6 +1,6 @@
 """samtools-compatible .fai index building/reading and random-access FASTA extraction.
 
-Conventions (shared with `ropebwt3 extract`):
+Conventions (shared with `phg-ropewalk extract`):
   * coordinates are 0-based, half-open [start, end) on the forward strand of the named sequence;
   * strand '-' returns the reverse complement of that forward interval;
   * case is preserved by default (soft-masking survives, like `samtools faidx`); pass upper=True

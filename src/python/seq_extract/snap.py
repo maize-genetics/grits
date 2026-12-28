@@ -1,7 +1,7 @@
 """End snapping: refine projected interval ends by aligning the reference flank to the founder.
 
-A line-for-line port of ropebwt3 `extract --lift` snapping, so that results are base-identical.
-snap_version="v5" (default) follows ropebwt3 877bace: v4 plus a step 0 that aligns both flanks of x as one
+A line-for-line port of phg-ropewalk `extract --lift` snapping, so that results are base-identical.
+snap_version="v5" (default) follows PHG-Ropewalk 877bace: v4 plus a step 0 that aligns both flanks of x as one
 query [x-F, x+F) (snap_joint) and settles deletions at x from it; it also reads the raw per-end
 projections (raw_start / raw_end table columns), so rows whose raw projection failed are still snapped.
 snap_version="v4" follows extract.c at 509b2bf (snap_boundary / snap_side / snap_walk): each
@@ -49,7 +49,7 @@ _COMP6 = np.array([0, 4, 3, 2, 1, 5], np.uint8)
 
 
 def nt6(seq) -> np.ndarray:
-    """ACGT (any case) -> 1..4, anything else -> 5 (as ropebwt3 stores non-ACGT as N)."""
+    """ACGT (any case) -> 1..4, anything else -> 5 (as phg-ropewalk stores non-ACGT as N)."""
     if isinstance(seq, str):
         seq = seq.encode("ascii")
     return _NT6[np.frombuffer(seq, np.uint8)]
@@ -281,7 +281,7 @@ def snap_align(q: np.ndarray, t: np.ndarray, o: SnapOpt = SnapOpt()) -> SnapRes:
 # --------------------------------------------------------------------------- end snapping
 
 class SnapProvider:
-    """Wrap a projection provider and snap both ends of every usable projection, as ropebwt3 does.
+    """Wrap a projection provider and snap both ends of every usable projection, as phg-ropewalk does.
 
     ref: object with fetch(contig, start, end) for the reference assembly (e.g. an AssemblySet holding
     B73); assemblies: AssemblySet of the founders. The returned Projection carries
@@ -584,7 +584,7 @@ class SnapProvider:
         maybe_clamped = [False, False]
         rs, re_ = pr.raw_start, pr.raw_end
         if self.snap_version == "v5" and rs is not None and re_ is not None:
-            # per-end raw fenceposts (ropebwt3 v5 raw_start/raw_end): exact, unclamped, also on failed rows
+            # per-end raw fenceposts (phg-ropewalk v5 raw_start/raw_end): exact, unclamped, also on failed rows
             if rs[0] != re_[0] or rs[2] != re_[2]:
                 return pr                 # C fails these before snapping (different contigs / orientations)
             contig, sign = rs[0], 1 if rs[2] == "+" else -1

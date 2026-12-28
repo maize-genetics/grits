@@ -114,6 +114,9 @@ def simulate_reads(assembly_fasta, sample, depth, outdir):
 #: lobster.md. Built, not the ephemeral job-tmp clone, so it survives past any
 #: one session; the checkout's pre-existing dirty tree and other worktrees are
 #: untouched (git worktree add is additive).
+# Pinned on purpose to an old refmap build (branch pav-ps4g-insertion-rows). Builds from before the rename of
+# ropebwt3-phg to PHG-Ropewalk produce a binary called `ropebwt3` (and live in the local
+# `ropebwt3-phg` checkout), so the old name stays here; do not change it to `phg-ropewalk`.
 CHAIN_BIN = nb.REFMAP_ROOT / "ropebwt3-phg/.claude/worktrees/pav-ps4g-insertion-rows/ropebwt3"
 
 #: arm -> extra ropebwt3 `chain` CLI args, appended after `--ref-prefix=B73`.

@@ -227,7 +227,7 @@ def build_parser():
                    help="project reference-assembly segments through the provider too")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--snap", dest="snap", action="store_true",
-                   help="refine projected ends by flank alignment, as ropebwt3 extract --lift does")
+                   help="refine projected ends by flank alignment, as phg-ropewalk extract --lift does")
     g.add_argument("--no-snap", dest="snap", action="store_false", help="use projections as given [default]")
     p.set_defaults(snap=False)
     p.add_argument("--ref-fasta", help="reference FASTA for the snap flanks [the --ref-assembly file in --fasta-dir]")
@@ -237,7 +237,7 @@ def build_parser():
     p.add_argument("--snap-min-id", type=float, default=0.85)
     p.add_argument("--snap-margin", type=int, default=5)
     p.add_argument("--snap-version", choices=["v5", "v4", "v3"], default="v5",
-                   help="v5 = ropebwt3 877bace (joint two-flank step, raw columns); v4 = 509b2bf; v3 = a4df980")
+                   help="v5 = PHG-Ropewalk 877bace (joint two-flank step, raw columns); v4 = 509b2bf; v3 = a4df980")
     p.add_argument("--max-span-excess", type=int, default=50000,
                    help="fail a projection > this many bp longer than its reference interval ... [50000; 0 = off]")
     p.add_argument("--max-span-ratio", type=float, default=3.0,

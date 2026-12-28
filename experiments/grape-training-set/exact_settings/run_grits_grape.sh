@@ -4,7 +4,7 @@
 # Usage:  bash run_grits_grape.sh            (edit the variables below first)
 #    or:  READS=... SAMPLE=... OUT=... bash run_grits_grape.sh   (any variable can be set from the environment)
 #
-# Steps: 1 ropebwt3 refmap (standard grape settings) -> 2 grape_prepare.py (founder selection, 512-row windows)
+# Steps: 1 phg-ropewalk refmap (standard grape settings) -> 2 grape_prepare.py (founder selection, 512-row windows)
 #        -> 3 ropebwt_npy_to_matrix.py (model input) -> 4 grape_decode.py (decode, preset placedfix_hetdel_hs_peel
 #        without peel; whole-chromosome decode, factorised, in EVERY mode; amplicon and whole-genome alike)
 #        -> 5 one BED per sample (chr01..chr19 concatenated)
@@ -25,8 +25,10 @@ MODEL=${MODEL:-grape61_v2wgs}            # grape61_v2wgs = RECOMMENDED (18 Dec 2
 PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated haplotype names, e.g.
                                          # Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2
 # ---------------- software and data (edit) ----------------
-RB3=${RB3:-<ropebwt3>}                   # ropebwt3-phg binary: develop at a96d921 or later (needs --no-tsv; sorted hits by
-                                         #   default). Add --original-hit-order to step 1 to reproduce pre-a96d921 matrices
+RB3=${RB3:-${PHG_ROPEWALK:-<phg-ropewalk>}}   # phg-ropewalk binary (PHG-Ropewalk, formerly ropebwt3-phg; any path, also a
+                                         #   pre-rename build called ropebwt3): develop at a96d921 or later (needs --no-tsv;
+                                         #   sorted hits by default). Add --original-hit-order to step 1 to reproduce
+                                         #   pre-a96d921 matrices. Set via RB3 or PHG_ROPEWALK
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
 GRITS_REPO=${GRITS_REPO:-<grits_repo>}   # GRITS checkout (folder that contains src/python/crf/train_diploid_indel.py);
                                          # grape61_v2wgs needs branch grape-decode-modes (commit in EXACT_PARAMETERS.md)

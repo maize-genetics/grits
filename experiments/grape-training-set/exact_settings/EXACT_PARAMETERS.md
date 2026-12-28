@@ -3,11 +3,13 @@
 Written 16 December 2026, updated 18 December 2026 (new grape model and decode settings: section R, read it
 first) and 21 December 2026 (**decoding is whole-chromosome only**: the 512-row window decode and mode `grape61` were
 removed; the maize modes now decode whole chromosomes without peel; see "21 December" below) and 28 December 2026
-(ropebwt3-phg `a96d921`: refmap hits in sorted order by default and `--no-tsv`; new checksums in section 8). Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
+(ropebwt3-phg `a96d921`: refmap hits in sorted order by default and `--no-tsv`; new checksums in section 8). Later on 28 December 2026 ropebwt3-phg was renamed
+**PHG-Ropewalk** (https://github.com/maize-genetics/PHG-Ropewalk) and its binary `ropebwt3` became `phg-ropewalk`;
+commands, options and outputs are unchanged, so the steps below name the new binary. Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
 (skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
 **inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
 
-Placeholders: `<ropebwt3>` the ropebwt3-phg binary, `<index_dir>` the Vitis_subset_index folder, `<grits_repo>` a GRITS
+Placeholders: `<phg-ropewalk>` the PHG-Ropewalk (formerly ropebwt3-phg) binary `phg-ropewalk`, `<index_dir>` the Vitis_subset_index folder, `<grits_repo>` a GRITS
 checkout, `<helper_dir>` the folder with `grape_prepare.py` and `grape_decode.py`, `<grape_v2wgs_checkpoint>` (new, recommended) /
 `<grape_checkpoint>` (earlier amplicon-only grape model) / `<maize_checkpoint>` the model files, `<reads>` one sample's reads, `<aln>` an alignment output folder, `<run>` a
 decode folder (its last path component must be the sample name: BED files are named after it).
@@ -147,7 +149,7 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Item | Version we used | Notes |
 |---|---|---|
-| ropebwt3-phg, current (28 Dec 2026) | `develop` at `a96d921` ("Merge pull request #15 … refmap-speed-integration") or later; prints `3.10-r281` | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
+| PHG-Ropewalk (formerly ropebwt3-phg), current | `develop` at or after the rename to PHG-Ropewalk, `[PLACEHOLDER: rename merge commit]`, which includes `a96d921` ("Merge pull request #15 … refmap-speed-integration"); binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk (based on ropebwt3 3.10-r281)`. Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281` | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
 | ropebwt3-phg, earlier runs (sections 0, 6 and the earlier checksums) | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
 | GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
 | GRITS, current (21 Dec 2026) | local branch `local/wholechrom-only` (stacked on `grape-decode-modes` `f0662cb`; GitHub name pending) | Whole-chromosome decode only (the window decode is removed); factorised pair decode by default. Reproduces the `grape61_v2wgs` checksums of section 8 byte for byte (measured 21 Dec). |
@@ -162,19 +164,19 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 | File | What | Check |
 |---|---|---|
 | `pan.fmd`, `pan.fmd.ssa`, `pan.fmd.len.gz` | FM-index of the 61 haplotypes (60 assembly haplotypes + PN40024-T2T); 79,267 sequences, 20 of them PN40024-T2T | md5 `pan.fmd.len.gz` = `240418092b89f65b1347647afe0f3201` |
-| `pan.k50_s200.lift` | assembly -> reference liftover: `<ropebwt3> lift --ref-prefix=PN40024-T2T_ -k 50 -s 200 <index_dir>/pan.fmd <PN40024-T2T fasta>` (k = 50-bp anchor k-mers, s = 200-bp anchor spacing; values from the file name, the build log is not with us) | md5 = `79b2bb2f976d2c0eb5585c62746a089b` |
+| `pan.k50_s200.lift` | assembly -> reference liftover: `<phg-ropewalk> lift --ref-prefix=PN40024-T2T_ -k 50 -s 200 <index_dir>/pan.fmd <PN40024-T2T fasta>` (k = 50-bp anchor k-mers, s = 200-bp anchor spacing; values from the file name, the build log is not with us) | md5 = `79b2bb2f976d2c0eb5585c62746a089b` |
 | `founder-order.tsv` | haplotype order of the npy columns (PN40024-T2T first) | md5 = `de0b3042223fdf2d84e5842f4c22444e` |
 
 Our copy of the index is the one you supplied (14 Dec). Reference prefix everywhere: `PN40024-T2T_` (with the
-underscore) for ropebwt3, `PN40024-T2T` (no underscore) as a founder name in the GRITS steps.
+underscore) for phg-ropewalk, `PN40024-T2T` (no underscore) as a founder name in the GRITS steps.
 
-## 3. Step 1: align (ropebwt3 refmap)
+## 3. Step 1: align (phg-ropewalk refmap)
 
 Single-end, one file per sample. Your simulated `reads.fa.gz` files are single-end (one record per read, no mates;
 the last name field is a copy counter), so they are given as one input file with no `--paired`.
 
 ```
-<ropebwt3> refmap -M -t 8 -l 19 --ref-prefix=PN40024-T2T_ --lift=<index_dir>/pan.k50_s200.lift --max-occ=-1 \
+<phg-ropewalk> refmap -M -t 8 -l 19 --ref-prefix=PN40024-T2T_ --lift=<index_dir>/pan.k50_s200.lift --max-occ=-1 \
   --ps4g=<aln>/reads.ps4g --bin-size=256 --npy=<aln>/reads.npy --anchor-dist-npy --anchor-dist-thresh=2000 \
   --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1 \
   --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1 \
@@ -182,7 +184,8 @@ the last name field is a copy counter), so they are given as one input file with
   <index_dir>/pan.fmd <reads> 2> <aln>/refmap.log
 ```
 
-Since 28 December 2026 this needs ropebwt3-phg `develop` at `a96d921` or later (PR #15): `--no-tsv` is new there,
+Since 28 December 2026 this needs ropebwt3-phg `develop` at `a96d921` or later (PR #15; now PHG-Ropewalk, binary
+`phg-ropewalk`; with a build from before the rename, run the same command with `ropebwt3`): `--no-tsv` is new there,
 and refmap now lists each read's hits in sorted (sequence, position) order by default, which changes the read matrix
 slightly (section 8). To reproduce matrices and calls made with earlier builds (everything in sections 0 and 6, and
 the "earlier" checksums of section 8) byte for byte, add `--original-hit-order`; to get the per-read table again,

@@ -47,6 +47,9 @@ hae.nb.LIFT = P.LIFT_V2
 # NOT hae.nb.BIN (older plain-count-npy binary). Verified working command
 # for this exact flag set: experiments/simulator-indels/results/
 # real_anchor_dist_npy_oh43xil14h.md (2026-09-16, IDX-HYB Oh43xIl14H 0.1x).
+# Pinned on purpose to an old refmap build (branch lift-ridx-ternary-dist-map). Builds from before the rename of
+# ropebwt3-phg to PHG-Ropewalk produce a binary called `ropebwt3` (and live in the local
+# `ropebwt3-phg` checkout), so the old name stays here; do not change it to `phg-ropewalk`.
 ANCHORDIST_BIN = Path(os.environ.get("GRITS_REFMAP_ROOT", "/nonexistent-GRITS_REFMAP_ROOT-unset")) / "ropebwt3-phg/.claude/worktrees/lift-ridx-ternary-dist-map/ropebwt3"
 ANCHOR_DIST_THRESH = 2000  # matches the real --lift stride (-s 2000), not the
                             # simulator's indel_anchor_thresh=0 (different unit space)

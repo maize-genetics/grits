@@ -659,6 +659,7 @@ mod tests {
         assert!(is_gamete_section_tag("#GAMETE\tgameteIndex\tcount"));
         assert!(!is_gamete_section_tag("#B73\t0\t4"));
         assert!(!is_gamete_section_tag("#Command: ropebwt3 refmap"));
+        assert!(!is_gamete_section_tag("#Command: phg-ropewalk refmap"));
         assert!(!is_gamete_section_tag("#version=2.0"));
     }
 
@@ -672,6 +673,20 @@ mod tests {
         assert_eq!(
             metadata.command.as_deref(),
             Some("ropebwt3 refmap --ref-prefix=B73 --max-occ=-1")
+        );
+    }
+
+    #[test]
+    fn command_line_from_renamed_binary_is_recognized_as_metadata() {
+        // PHG-Ropewalk (formerly ropebwt3-phg) writes its new binary name on the #Command line.
+        let mut metadata = fresh_metadata();
+        assert!(parse_metadata_line(
+            "#Command: phg-ropewalk refmap --ref-prefix=B73 --max-occ=-1",
+            &mut metadata,
+        ));
+        assert_eq!(
+            metadata.command.as_deref(),
+            Some("phg-ropewalk refmap --ref-prefix=B73 --max-occ=-1")
         );
     }
 

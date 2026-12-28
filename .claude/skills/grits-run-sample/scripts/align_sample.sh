@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 source "${GRITS_ENV:-$HERE/grits.env}"
 REPO=$(cd "$HERE/../../../.." && pwd)
 [ $# -ge 3 ] || { sed -n '2,13p' "$0"; exit 2; }
-for v in GRITS_ROPEBWT3 GRITS_INDEX GRITS_LIFT GRITS_PY; do
+for v in GRITS_PHG_ROPEWALK GRITS_INDEX GRITS_LIFT GRITS_PY; do
   [ -n "${!v:-}" ] || { echo "$v is not set: export it or set it in a copy of grits.env (GRITS_ENV); run check_setup.sh" >&2; exit 2; }
 done
 OUT=$1; T=$2; shift 2
@@ -31,7 +31,7 @@ if [ $# -eq 1 ] && [[ "$1" != *.gz ]]; then FQ=$1; else
 fi
 
 echo "[$(date +%H:%M:%S)] refmap ($T threads) -> $OUT"
-"$GRITS_ROPEBWT3" refmap --ref-prefix="$GRITS_REF_PREFIX" --max-occ=-1 -l 19 --lift="$GRITS_LIFT" -t "$T" \
+"$GRITS_PHG_ROPEWALK" refmap --ref-prefix="$GRITS_REF_PREFIX" --max-occ=-1 -l 19 --lift="$GRITS_LIFT" -t "$T" \
   --ps4g="$OUT/raw.ps4g" --npy="$OUT/raw.npy" --anchor-dist-npy --anchor-dist-thresh=2000 \
   --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp \
   --placed-min-chr-agree=1 --exact-min-asm-agree=1 --exact-max-ref-hits=1 \

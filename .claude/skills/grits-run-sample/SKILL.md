@@ -1,6 +1,6 @@
 ---
 name: grits-run-sample
-description: Run the promoted GRITS founder-imputation pipeline on a user's own maize sequencing sample, from FASTQ reads to founder-haplotype calls (per-chromosome BED of founder pairs) and optionally a genotype VCF. Use this whenever someone wants to impute, genotype or "find the founders/parents" of their own maize line, hybrid, RIL or population sample with GRITS, asks how to align reads with ropebwt3 refmap for GRITS, how to decode or call a sample with the GRITS model, what the GRITS output files mean, or why a GRITS run failed or looks wrong, even if they don't say "skill" or name every step. Not for training or developing the model.
+description: Run the promoted GRITS founder-imputation pipeline on a user's own maize sequencing sample, from FASTQ reads to founder-haplotype calls (per-chromosome BED of founder pairs) and optionally a genotype VCF. Use this whenever someone wants to impute, genotype or "find the founders/parents" of their own maize line, hybrid, RIL or population sample with GRITS, asks how to align reads with phg-ropewalk refmap (formerly ropebwt3 refmap) for GRITS, how to decode or call a sample with the GRITS model, what the GRITS output files mean, or why a GRITS run failed or looks wrong, even if they don't say "skill" or name every step. Not for training or developing the model.
 ---
 
 # Run GRITS on your own sample
@@ -11,7 +11,7 @@ the **promoted** pipeline, exactly as it was evaluated, on a user's reads:
 
 ```
 FASTQ ──align_sample.sh──▶ windowed model input ──decode_sample.py──▶ BED of founder pairs ──bed_to_vcf.sh──▶ VCF (optional)
-          (ropebwt3 refmap, ~3 min/0.1x)    (GPU, ~1 min at 0.1x, 5-15 min at 1x)          (~45 min)
+          (phg-ropewalk refmap, ~3 min/0.1x)    (GPU, ~1 min at 0.1x, 5-15 min at 1x)          (~45 min)
 ```
 
 The three scripts in `scripts/` reproduce the promoted evaluation byte-for-byte (verified on held-out
@@ -20,14 +20,14 @@ and in-panel samples at 0.1x and 1x), so results are comparable with the publish
 ## Before you start: what to ask and check
 
 1. **Get the resource paths from the user.** The skill has no built-in paths. It needs:
-   `GRITS_ROPEBWT3` (the ropebwt3-phg build), `GRITS_INDEX` (the pangenome `.fmd`), `GRITS_LIFT` (the
+   `GRITS_PHG_ROPEWALK` (the PHG-Ropewalk `phg-ropewalk` binary; the old name `GRITS_ROPEBWT3` is still read), `GRITS_INDEX` (the pangenome `.fmd`), `GRITS_LIFT` (the
    k50/s200 lift), `GRITS_CKPT` (the model checkpoint) and `GRITS_PY` or `GRITS_PYTHON_ENV` (Python with
    torch); for a VCF also `GRITS_PANEL_VCF`. If they are already exported, or `GRITS_ENV` points at a filled-in
    copy of `scripts/grits.env`, use those. Otherwise **ask the user for each missing one**: never guess a
    path, search the filesystem for one, or reuse a path from another project. If they don't have a resource,
    `references/inputs.md` says what it is and how to build or obtain it.
 2. **Run `scripts/check_setup.sh`** (add `--vcf` if they want a VCF). It checks every resource (set, exists,
-   ropebwt3 version, reference name in the index, panel size against the checkpoint, Python env, GPU). Fix
+   phg-ropewalk version, reference name in the index, panel size against the checkpoint, Python env, GPU). Fix
    every FAIL before running anything.
 3. **Find out about the sample**, because it decides how much to trust the result:
    - **Species and panel.** The model was trained on the 25-founder maize panel. Other species, or panels of
