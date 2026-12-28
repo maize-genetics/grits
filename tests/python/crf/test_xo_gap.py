@@ -59,9 +59,11 @@ class TestXoGap(unittest.TestCase):
         K, N, T = 4, 3, 16
         m, data = _model_data(K, N, T)
         rb = (np.arange(N * T, dtype=np.int64) * 2000).reshape(N, T)
-        kw = dict(device="cpu", batch_size=2, route=False, row_bin=rb)
+        kw = dict(device="cpu", batch_size=2, route=False, row_bin=rb, hap_decode="lattice")
         lo0, hi0 = infer_real_founder_pairs(m, data, K, **kw)
-        lo1, hi1 = infer_real_founder_pairs(m, data, K, xo_gap=2e-3, **kw)     # every gap 1e6 x the scale
+        # every gap 1e6 x the scale: switch costs go negative, which the factorised decode cannot take (it raises,
+        # see test_wholechrom_review.py); the full whole-chromosome lattice is exact for any costs
+        lo1, hi1 = infer_real_founder_pairs(m, data, K, xo_gap=2e-3, **kw)
         n = lambda lo, hi: int(((lo[:, 1:] != lo[:, :-1]) | (hi[:, 1:] != hi[:, :-1])).sum())
         self.assertGreaterEqual(n(lo1, hi1), n(lo0, hi0))
 

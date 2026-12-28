@@ -108,8 +108,9 @@ class TestFactorEqualsPairLattice(unittest.TestCase):
                     got = _run(m, data, rb, K, peel=PEEL)
                 for x, y in zip(ref, got):
                     np.testing.assert_array_equal(x, y)
+        # on the CPU the backpointers already live in CPU memory: one sequence per batch, no bp_device move
         self.assertEqual(tdi._wholechrom_batches([10, 30, 20], 5, "cpu", budget=1.0),
-                         [([1], "cpu"), ([2], "cpu"), ([0], "cpu")])
+                         [([1], None), ([2], None), ([0], None)])
 
     def test_unsupported(self):
         K = 5

@@ -1980,15 +1980,67 @@ def _pair_index_tables(K, device):
     return _PAIR_IDX[key]
 
 
+class FactorisedDecodeAssumptionError(ValueError):
+    """The switch costs of a sample break an assumption of the exact factorised pair Viterbi; decode it with the
+    full whole-chromosome pair lattice (hap_decode="lattice") instead."""
+
+
+def check_factor_assumptions(c, la, aw, s1, s2, sb, valid=None, chunk=65536):
+    """Raise FactorisedDecodeAssumptionError unless the factorised pair Viterbi (hap_factor_pair_viterbi) is exact
+    for these switch costs. Its "switch both haplotypes" candidate takes the best of ALL previous pairs, including
+    pairs that share a founder with the target or equal it, and prices them as a two-haplotype switch. That is exact
+    iff no such source is credited more than its true transition, i.e. on every transition row t (1..T-1, valid
+    rows) with m_t = max_k aw_t * la_t,k (the largest affinity-prior term of one newly entered founder):
+      (a) two-haplotype switch <= one-haplotype switch:  c_t * (s2 - s1) >= m_t
+      (b) two-haplotype switch <= stay:                  -c_t * s2 + 2 m_t <= sb
+    c [B,T] per-row switch cost, la [B,T,K] or [B,K], aw [B,T] or [B], s1 / s2 the one / two-haplotype switch
+    multipliers (_hap_switch_scalars), sb the stay bonus. The trained heads satisfy both with a wide margin
+    (c > 0, la <= 0, aw >= 0, s1 = 1, s2 = 2); they can fail for an xo_gap rescale that makes c negative over
+    long gaps, or a hap_switch with 2 * two < one."""
+    B, T = c.shape
+    if T < 2:
+        return
+    cf = c[:, 1:].float()
+    if la.dim() == 2:
+        m = (aw.view(-1, 1).float() * la.float()).amax(-1, keepdim=True).expand(B, T - 1)
+    else:                                               # per row, in row chunks (no full [B,T,K] temporary)
+        awr = aw.view(B, T)
+        m = torch.cat([(awr[:, t0:t0 + chunk, None].float() * la[:, t0:t0 + chunk].float()).amax(-1)
+                       for t0 in range(1, T, chunk)], 1)
+    sbf = float(sb)
+    bad_a = cf * (s2 - s1) < m
+    bad_b = -cf * s2 + 2.0 * m > sbf
+    if valid is not None:
+        v = valid[:, 1:].to(bad_a.device)
+        bad_a, bad_b = bad_a & v, bad_b & v
+    na, nb = int(bad_a.sum()), int(bad_b.sum())
+    if na == 0 and nb == 0:
+        return
+    why = []
+    if na:
+        why.append(f"(a) a two-haplotype switch scores above a one-haplotype switch on {na} rows "
+                   f"(needs c*(s2-s1) >= max_k aw*la_k; s1={s1:g}, s2={s2:g}, min c={float(cf[bad_a].min()):.4g})")
+    if nb:
+        why.append(f"(b) a two-haplotype switch scores above staying on {nb} rows "
+                   f"(needs -c*s2 + 2*max_k aw*la_k <= stay bonus {sbf:.4g}; min c={float(cf[bad_b].min()):.4g})")
+    raise FactorisedDecodeAssumptionError(
+        "the exact factorised pair decode does not apply to these switch costs: " + "; ".join(why) + ". Usual "
+        "causes: xo_gap= making the switch cost c negative over long row gaps, or hap_switch with 2*two < one. "
+        "Decode this sample with the full whole-chromosome pair lattice (hap_decode=\"lattice\", exact for any "
+        "costs, slower), or change xo_gap / hap_switch. (No per-window decode exists; see " + WHOLECHROM_DOC + ".)")
+
+
 @torch.no_grad()
 def hap_factor_pair_viterbi(model, c, valid=None, graph=False, bp_device=None):
     """Exact pair-CRF Viterbi in O(K^2) per row instead of O(P^2) = O(K^4): the pair transition factorises per
     haplotype, so the best predecessor of {x, y} is the best of: stay; keep x and switch the other haplotype to
     y (max over {x, z}, z != y: per-founder row maxima of the pair scores); keep y, switch to x; or switch both
     (global max). Never builds [P,P] tensors; emissions are made one row at a time from the pair-free model
-    state. Exact when switches cost >= 0 and the affinity prior is <= 0 (always true for the trained heads:
-    c = -logit(p) + log 2 with p < 2/3, la = log of a normalised affinity, aw >= 0), with the pair Viterbi's
-    first-index tie rule. Memory O(B * T * P) backpointers (int16 when P < 32768). Returns (lo, hi) [B,T].
+    state. Exact, with the pair Viterbi's first-index tie rule, when the switch costs meet the two conditions of
+    check_factor_assumptions (sufficient: c >= 0, affinity prior aw * la <= 0, s2 >= s1 and stay bonus >= 0, as
+    for the trained heads with the default hap_switch). The costs are checked first: a sample that breaks the
+    conditions raises FactorisedDecodeAssumptionError instead of getting a silently wrong path.
+    Memory O(B * T * P) backpointers (int16 when P < 32768). Returns (lo, hi) [B,T].
     Per-row la / aw, valid and graph as hap_homo_viterbi (whole-chromosome sequences)."""
     pf = model._pf
     B, T, K = pf["ll"].shape
@@ -1997,6 +2049,7 @@ def hap_factor_pair_viterbi(model, c, valid=None, graph=False, bp_device=None):
     P = pi.numel()
     s1, s2 = _hap_switch_scalars(model)
     sb = model.stay_bonus.float()
+    check_factor_assumptions(c, pf["la"], pf["aw"], s1, s2, sb, valid)
     rowwise = pf["la"].dim() == 3
     la, aw = (pf["la"][:, 0], pf["aw"][:, 0].view(-1, 1)) if rowwise else (pf["la"], pf["aw"].view(-1, 1))
     PI, PJ = pi.expand(B, P), pj.expand(B, P)
@@ -2048,7 +2101,9 @@ def hap_factor_pair_viterbi(model, c, valid=None, graph=False, bp_device=None):
 def hap_decode_batch(model, c, tern, hybrid=True, iters=4, peel_cfg=None, mode="alt", shortlist=16, valid=None,
                      graph=False, bp_device=None):
     """Pair-free decode of one window batch after a pair-free forward. Returns (lo, hi) [B,T].
-    Non-hybrid (or model._pf['homo']): the homozygous Viterbi only (identical to the pair decode's homoroute).
+    hybrid=False (lattice-primitive option) or model._pf['homo'] (knockout="homoroute" on a router non-hybrid): the
+    homozygous Viterbi only (identical to the pair decode's homoroute). Inference always passes hybrid=True, so the
+    pairs are restricted only by model._pf['homo'], exactly where the full pair lattice restricts them.
     Hybrid pass 1, by mode:
       "alt"       linear in K: init = homozygous path; then up to `iters` slice re-decodes, each holding the
                   previous step's free track fixed (stops once two consecutive steps leave the pair path
@@ -2188,10 +2243,11 @@ def hap_decode_wholechrom(model, pfs, C, contig, device, tern, hybrid=True, peel
 def _wholechrom_batches(lengths, K, device, budget=None):
     """Split whole-chromosome sequences (row counts `lengths`, K founder states incl. null) into decode batches.
     The row loop is latency-bound, so every extra batch costs a full pass over the longest chromosome: batches are
-    made as large as `budget` bytes allow (None = 50% of the free GPU memory, or 64 GB on CPU). A batch keeps its
-    int16 backpointers [L, n, P] on the GPU if they fit with the per-row inputs, otherwise in CPU memory (filled chunk
-    by chunk) when that allows a larger batch; a sequence whose inputs alone exceed the budget is decoded alone with
-    CPU backpointers. Longest first. Returns a list of (indices, bp_device or None). The split never changes a call:
+    made as large as `budget` bytes allow (None = 50% of the free GPU memory, or 64 GB on CPU). On the GPU a batch keeps
+    its int16 backpointers [L, n, P] on the GPU if they fit with the per-row inputs, otherwise in CPU memory (filled
+    chunk by chunk) when that allows a larger batch; a sequence whose inputs alone exceed the budget is decoded alone
+    with CPU backpointers. On the CPU the backpointers always count against the budget (they share the memory) and
+    bp_device is None. Longest first. Returns a list of (indices, bp_device or None). The split never changes a call:
     each sequence's result is independent of the others in its batch."""
     P = K * (K + 1) // 2
     if budget is None:
@@ -2200,6 +2256,7 @@ def _wholechrom_batches(lengths, K, device, budget=None):
         else:
             budget = 64e9
     bp_row, in_row = 2 * P, 36 * K + 64                 # backpointers / row inputs (ll, lw, deleted, tern, ...) per row
+    on_gpu = torch.device(device).type == "cuda"
     order = sorted(range(len(lengths)), key=lambda i: -lengths[i])
     out, i = [], 0
     while i < len(order):
@@ -2207,7 +2264,9 @@ def _wholechrom_batches(lengths, K, device, budget=None):
         left = len(order) - i
         n_gpu = int(budget // (L * (bp_row + in_row)))
         n_cpu = int(budget // (L * in_row))
-        if n_gpu >= left or (n_gpu >= 1 and n_gpu >= n_cpu):
+        if not on_gpu:                                  # CPU decode: the backpointers share the (CPU) memory, so
+            n, dev_bp = min(max(n_gpu, 1), left), None  # moving them frees nothing; they always count
+        elif n_gpu >= left or (n_gpu >= 1 and n_gpu >= n_cpu):
             n, dev_bp = min(max(n_gpu, 1), left), None
         else:
             n, dev_bp = min(max(n_cpu, 1), left), "cpu"
@@ -2614,13 +2673,15 @@ def _infer_real_founder_pairs(model, data, num_parents, device=None, batch_size=
         pfs = {k: (cat([b[k] for b in wc_pf]) if k in ("ll", "lw", "log_g", "log_1mg", "lq", "dos", "la", "aw")
                    else wc_pf[0][k]) for k in wc_pf[0]}
         del wc_pf
+        # hybrid=True: the factorised decode searches the same pair set as the full lattice. The homozygous-only
+        # restriction applies only when knockout="homoroute" asks for it, through pfs["homo"] (= not router
+        # hybrid), exactly as the lattice's emission mask; route=True alone does not restrict the pairs.
         if wholechrom_defer is not None:      # decode later, pooled with other samples (hap_decode_wholechrom_multi)
             wholechrom_defer.append(dict(pfs=pfs, C=torch.cat(wc_C), contig=contig, tern=tern, own=own, N=N, T=T,
-                                         hybrid=(r["hybrid"] if route else True), peel_cfg=peel_cfg,
-                                         hs=getattr(model, "_hs_scalars", None)))
+                                         hybrid=True, peel_cfg=peel_cfg, hs=getattr(model, "_hs_scalars", None)))
             return None, None
         lo, hi = hap_decode_wholechrom(model, pfs, torch.cat(wc_C), contig, device, tern,
-                                       hybrid=(r["hybrid"] if route else True), peel_cfg=peel_cfg, own=own)
+                                       hybrid=True, peel_cfg=peel_cfg, own=own)
         _tock(timings, "decode", _t0)
         return lo.reshape(N, T), hi.reshape(N, T)
     if wholechrom_defer is not None:

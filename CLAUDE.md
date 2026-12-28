@@ -78,7 +78,9 @@ skim/WGS, GBS, long reads) or a new pipeline / eval / experiment script changes:
 2. Every call passes `row_bin` (and `own=` for overlapping windows); the contigs in it are the real chromosomes.
 3. Peel setting per species (maize: preset with peel; grape: no peel); nothing user-supplied for the depth levels.
 4. Factorised decode still identical to `hap_decode="lattice"` on a few samples of the new model / panel (it is exact
-   only when switch costs are >= 0 and the affinity prior <= 0, true for the trained heads).
+   only for switch costs that pass `check_factor_assumptions`, e.g. costs >= 0, affinity prior <= 0 and hap_switch
+   2*two >= one, true for the trained heads; otherwise it raises `FactorisedDecodeAssumptionError`, e.g. for an xo_gap
+   that makes costs negative over long gaps: use `hap_decode="lattice"`, never a per-window decode).
 5. `pytest tests/python/crf/test_wholechrom_only.py` passes; add a new entry point to its `ENTRY_POINTS` list.
 6. Never compare new numbers with per-window results without saying so.
 
