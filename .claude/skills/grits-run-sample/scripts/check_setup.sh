@@ -22,7 +22,7 @@ fi
 [ -x "$GRITS_PHG_ROPEWALK" ] && ok "phg-ropewalk: $GRITS_PHG_ROPEWALK" || fail "phg-ropewalk not executable: $GRITS_PHG_ROPEWALK"
 if [ -x "$GRITS_PHG_ROPEWALK" ]; then
   "$GRITS_PHG_ROPEWALK" refmap 2>&1 | grep -q -- '--err-noclip' && ok "phg-ropewalk has the promoted refmap options" \
-    || fail "phg-ropewalk is too old (no --err-noclip): build maize-genetics/PHG-Ropewalk branch develop"
+    || fail "phg-ropewalk is too old (no --err-noclip): build maize-genetics/PHG-Ropewalk release 1.0 (tag phg-ropewalk-1.0) or later"
 fi
 need "index" "$GRITS_INDEX"
 need "index .ssa" "$GRITS_INDEX.ssa"

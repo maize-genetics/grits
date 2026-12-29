@@ -5,7 +5,9 @@ first) and 21 December 2026 (**decoding is whole-chromosome only**: the 512-row 
 removed; the maize modes now decode whole chromosomes without peel; see "21 December" below) and 28 December 2026
 (ropebwt3-phg `a96d921`: refmap hits in sorted order by default and `--no-tsv`; new checksums in section 8). Later on 28 December 2026 ropebwt3-phg was renamed
 **PHG-Ropewalk** (https://github.com/maize-genetics/PHG-Ropewalk) and its binary `ropebwt3` became `phg-ropewalk`;
-commands, options and outputs are unchanged, so the steps below name the new binary. Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
+commands, options and outputs are unchanged, so the steps below name the new binary. Release 1.0 (tag
+`phg-ropewalk-1.0`) contains these changes and is the version to install now; the checksums were not re-run with it.
+Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
 (skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
 **inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
 
@@ -149,7 +151,7 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Item | Version we used | Notes |
 |---|---|---|
-| PHG-Ropewalk (formerly ropebwt3-phg), current | `develop` at or after the rename to PHG-Ropewalk, commit `6a2ae6f`, which includes `a96d921` ("Merge pull request #15 … refmap-speed-integration"); binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk (based on ropebwt3 3.10-r281)`. Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281` | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
+| PHG-Ropewalk (formerly ropebwt3-phg), current | Install release 1.0 (tag `phg-ropewalk-1.0`) or later; binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk 1.0 (based on ropebwt3 3.10-r281)`. It contains the rename (`6a2ae6f`) and `a96d921` ("Merge pull request #15 … refmap-speed-integration"). Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281`; they were not re-run with the 1.0 binary | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
 | ropebwt3-phg, earlier runs (sections 0, 6 and the earlier checksums) | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
 | GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
 | GRITS, current (21 Dec 2026) | local branch `local/wholechrom-only` (stacked on `grape-decode-modes` `f0662cb`; GitHub name pending) | Whole-chromosome decode only (the window decode is removed); factorised pair decode by default. Reproduces the `grape61_v2wgs` checksums of section 8 byte for byte (measured 21 Dec). |
@@ -184,10 +186,10 @@ the last name field is a copy counter), so they are given as one input file with
   <index_dir>/pan.fmd <reads> 2> <aln>/refmap.log
 ```
 
-Since 28 December 2026 this needs ropebwt3-phg `develop` at `a96d921` or later (PR #15; now PHG-Ropewalk, binary
-`phg-ropewalk`; with a build from before the rename, run the same command with `ropebwt3`): `--no-tsv` is new there,
-and refmap now lists each read's hits in sorted (sequence, position) order by default, which changes the read matrix
-slightly (section 8). To reproduce matrices and calls made with earlier builds (everything in sections 0 and 6, and
+Since 28 December 2026 this needs ropebwt3-phg `a96d921` or later (PR #15; now PHG-Ropewalk, binary
+`phg-ropewalk`: install release 1.0, tag `phg-ropewalk-1.0`, or later; with a build from before the rename, run the
+same command with `ropebwt3`): `--no-tsv` is new there, and refmap now lists each read's hits in sorted
+(sequence, position) order by default, which changes the read matrix slightly (section 8). To reproduce matrices and calls made with earlier builds (everything in sections 0 and 6, and
 the "earlier" checksums of section 8) byte for byte, add `--original-hit-order`; to get the per-read table again,
 leave out `--no-tsv` and write stdout to a file (`| gzip -1 > <aln>/refmap.tsv.gz`, as before).
 

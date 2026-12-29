@@ -26,9 +26,10 @@ PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated ha
                                          # Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2
 # ---------------- software and data (edit) ----------------
 RB3=${RB3:-${PHG_ROPEWALK:-<phg-ropewalk>}}   # phg-ropewalk binary (PHG-Ropewalk, formerly ropebwt3-phg; any path, also a
-                                         #   pre-rename build called ropebwt3): develop at a96d921 or later (needs --no-tsv;
-                                         #   sorted hits by default). Add --original-hit-order to step 1 to reproduce
-                                         #   pre-a96d921 matrices. Set via RB3 or PHG_ROPEWALK
+                                         #   pre-rename build called ropebwt3): release 1.0 (tag phg-ropewalk-1.0) or later,
+                                         #   or any build from a96d921 on (needs --no-tsv; sorted hits by default).
+                                         #   Add --original-hit-order to step 1 to reproduce pre-a96d921 matrices.
+                                         #   Set via RB3 or PHG_ROPEWALK
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
 GRITS_REPO=${GRITS_REPO:-<grits_repo>}   # GRITS checkout (folder that contains src/python/crf/train_diploid_indel.py);
                                          # grape61_v2wgs needs branch grape-decode-modes (commit in EXACT_PARAMETERS.md)

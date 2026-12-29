@@ -24,7 +24,7 @@ S=/path/to/grits/.claude/skills/grits-run-sample/scripts
 | Resource | Variable | Notes |
 |---|---|---|
 | GRITS code | — | `git clone https://github.com/maize-genetics/grits`, on a branch containing this guide (the decode needs preset `placedfix_hetdel_hs_peel`). |
-| phg-ropewalk | `GRITS_PHG_ROPEWALK` | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg) branch `develop` with `make`; the binary is `phg-ropewalk` (called `ropebwt3` before the rename). Use `develop` at or after the rename, commit `6a2ae6f`, which includes `a96d921` (sorted hits, `--no-tsv`). The old variable name `GRITS_ROPEBWT3` is still read (deprecated). Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (develop `a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
+| phg-ropewalk | `GRITS_PHG_ROPEWALK` | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg) release 1.0 (tag `phg-ropewalk-1.0`) or later: `git checkout phg-ropewalk-1.0 && make` in a clone. The binary is `phg-ropewalk` (called `ropebwt3` before the rename). The [release page](https://github.com/maize-genetics/PHG-Ropewalk/releases/tag/phg-ropewalk-1.0) also has a prebuilt Linux x86_64 binary. Release 1.0 includes `a96d921` (sorted hits, `--no-tsv`); so does `develop` at or after the rename, commit `6a2ae6f`. The old variable name `GRITS_ROPEBWT3` is still read (deprecated). Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (`a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
 | FM-index of the founder assemblies | `GRITS_INDEX` | `.fmd`, with `.fmd.ssa` and `.fmd.len.gz` beside it (~8 GB for maize). For maize, copy the lab's v2 25-founder index; for anything else, build one (section 2). |
 | Reference assembly name | `GRITS_REF_PREFIX` | the assembly the lift and BED coordinates are relative to. Default `B73`. |
 | Lift | `GRITS_LIFT` | ask the lab for its copy, or build it from the index (section 2), ~4 min, 10 GB RAM. It must be `-k 50 -s 200`. |
@@ -206,7 +206,7 @@ Then try a simulated F1 of two assemblies.
 
 | Symptom | Fix |
 |---|---|
-| `check_setup.sh`: phg-ropewalk too old | build PHG-Ropewalk `develop` |
+| `check_setup.sh`: phg-ropewalk too old | build PHG-Ropewalk release 1.0 (tag `phg-ropewalk-1.0`) or later |
 | `the index has N assemblies but the checkpoint was trained for 25` | rebuild the index from at most 25 assemblies |
 | `no contigs named <REF>_* in the index` (check_setup) | set `GRITS_REF_PREFIX` to the reference assembly's name |
 | `input width ... does not match` | re-run `align_sample.sh` into a fresh directory |

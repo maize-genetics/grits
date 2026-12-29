@@ -99,7 +99,7 @@ boundary, and coverage far above 1x was not calibrated.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `check_setup.sh` FAIL on phg-ropewalk options | old ropebwt3 / phg-ropewalk build | build PHG-Ropewalk `develop` |
+| `check_setup.sh` FAIL on phg-ropewalk options | old ropebwt3 / phg-ropewalk build | build PHG-Ropewalk release 1.0 (tag `phg-ropewalk-1.0`) or later |
 | `the index has N assemblies but the checkpoint was trained for 25` | panel too large | rebuild the index from at most 25 assemblies |
 | `no contigs named <REF>_* in the index` | `GRITS_REF_PREFIX` doesn't match the index | set it to the reference assembly's name |
 | `unknown preset` | GRITS checkout too old | use a branch with `placedfix_hetdel_hs_peel` |

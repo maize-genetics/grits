@@ -42,12 +42,15 @@ The released model was trained on maize with 25 founders (B73 + 24 NAM); other s
 assemblies run too, but are **experimental and not yet validated**. Full guide: [docs/run-sample.md](docs/run-sample.md).
 
 **1. Build the aligner**: `phg-ropewalk` from [PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk)
-(formerly ropebwt3-phg, whose binary was called `ropebwt3`), with the GRITS `refmap` options:
+(formerly ropebwt3-phg, whose binary was called `ropebwt3`), release 1.0 (tag `phg-ropewalk-1.0`) or later:
 
 ```bash
 git clone https://github.com/maize-genetics/PHG-Ropewalk
-cd PHG-Ropewalk && git checkout develop && make && cd ..
+cd PHG-Ropewalk && git checkout phg-ropewalk-1.0 && make && cd ..
 ```
+
+The [release page](https://github.com/maize-genetics/PHG-Ropewalk/releases/tag/phg-ropewalk-1.0) also has a
+prebuilt Linux x86_64 binary.
 
 **2. Set up GRITS** (Linux, NVIDIA GPU with ~30 GB free recommended):
 
