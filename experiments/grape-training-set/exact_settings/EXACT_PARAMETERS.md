@@ -7,7 +7,7 @@ removed; the maize modes now decode whole chromosomes without peel; see "21 Dece
 **PHG-Ropewalk** (https://github.com/maize-genetics/PHG-Ropewalk) and its binary `ropebwt3` became `phg-ropewalk`;
 commands, options and outputs are unchanged, so the steps below name the new binary. Release 1.0 (tag
 `phg-ropewalk-1.0`) contains these changes and is the version to install now; it reproduces the read-matrix checksums of
-section 8 (measured 30 December 2026) and the `maize_best25` calls there; the other modes were not re-run with it.
+section 8 (measured 30 December 2026) and the calls of both maize modes there; the grape-model decodes were not re-run with it.
 Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
 (skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
 **inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
@@ -152,7 +152,7 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Item | Version we used | Notes |
 |---|---|---|
-| PHG-Ropewalk (formerly ropebwt3-phg), current | Install release 1.0 (tag `phg-ropewalk-1.0`) or later; binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk 1.0 (based on ropebwt3 3.10-r281)`. It contains the rename (`6a2ae6f`) and `a96d921` ("Merge pull request #15 … refmap-speed-integration"). Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281`; the 1.0 binary gives the same read matrices and `maize_best25` calls (measured 30 Dec); the other modes were not re-run with it | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
+| PHG-Ropewalk (formerly ropebwt3-phg), current | Install release 1.0 (tag `phg-ropewalk-1.0`) or later; binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk 1.0 (based on ropebwt3 3.10-r281)`. It contains the rename (`6a2ae6f`) and `a96d921` ("Merge pull request #15 … refmap-speed-integration"). Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281`; the 1.0 binary gives the same read matrices and maize-mode calls (measured 30 Dec); the grape-model decodes were not re-run with it | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
 | ropebwt3-phg, earlier runs (sections 0, 6 and the earlier checksums) | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
 | GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
 | GRITS, current (21 Dec 2026) | local branch `local/wholechrom-only` (stacked on `grape-decode-modes` `f0662cb`; GitHub name pending) | Whole-chromosome decode only (the window decode is removed); factorised pair decode by default. Reproduces the `grape61_v2wgs` checksums of section 8 byte for byte (measured 21 Dec). |
@@ -196,17 +196,27 @@ leave out `--no-tsv` and write stdout to a file (`| gzip -1 > <aln>/refmap.tsv.g
 
 **Give every comparison its own output folder** (another hit order, other refmap options, another binary, index or
 reads file): a new `<aln>`, or a new `OUT` with `run_grits_grape.sh`. The script keeps a finished alignment and
-records how it was made in `OUT/SAMPLE/align/reads.npy.settings` (path, size and sha256
-of the binary, `pan.fmd`, `pan.fmd.ssa`, `pan.fmd.len.gz`, the lift and the reads file as stored; the binary's version
-line; every refmap option except `-M` and `-t`, which do not change the output). These are all the files refmap opens
-for this command. The sha256 are computed on every run, so a file edited in place is noticed even if its size is the
-same; this takes about 4 s with the files in the file cache (measured: `pan.fmd` 2.7 s, `.ssa` 1.0 s, lift 0.5 s)
-and about 15 s when they are read from disk. A later
-run with the same `OUT` and `SAMPLE` reuses the matrix only if all of these are the same; otherwise it stops
-(exit 3), shows the differences and leaves the files alone. Then use a fresh `OUT`, or remove
-`OUT/SAMPLE/align` to align again. A matrix made by an earlier version of the script has no such file (or one
-without sha256), so the script stops as well; if you know it was made with the current settings, run once with `ACCEPT_ALIGNMENT=1` to
-reuse it and record the current settings for it.
+records how it was made in `OUT/SAMPLE/align/reads.npy.settings`: path, size and sha256 of the binary, `pan.fmd`,
+`pan.fmd.ssa`, `pan.fmd.len.gz`, the lift and the reads file as stored (all the files refmap opens for this command) and
+of the matrix files it wrote; the binary's version line; every refmap option except `-M` and `-t`, which do not change
+the output. A later run with the same `OUT` and `SAMPLE`:
+
+- **reuses the matrix only if all of these are the same.** The sha256 are computed on every run, so a file edited in
+  place is noticed even at the same size. This takes about 4 s with the files in the file cache (measured: `pan.fmd`
+  2.7 s, `.ssa` 1.0 s, lift 0.5 s) and about 15 s from disk; a new alignment does it twice (before and after refmap).
+- **otherwise stops (exit 3)**, shows the differences and leaves the files alone. Use a fresh `OUT`, or remove
+  `OUT/SAMPLE` to start again. Removing only `align/` is not enough: the script does not align beside results of an
+  earlier alignment.
+- **needs `ACCEPT_ALIGNMENT=1` once** for a matrix without such a record (made by an earlier version of the script).
+  Use it only if you know the matrix was made with the current settings; they are then recorded for it.
+
+Every input must be a regular file. Missing files, directories, pipes, process substitution, `-` and `/dev/stdin` stop
+the script before refmap (exit 2), also when a matrix exists: save piped reads to a file first. If an input changes while
+refmap runs, or refmap fails, the alignment is not used and the next run aligns again. Not covered: a file swapped and
+put back during refmap, a wrapper script around the binary or its shared libraries, and two runs at the same time in the
+same `OUT/SAMPLE`. The script never deletes anything. The steps after the
+alignment always run again, and the final BED holds only the chromosomes the current run called; if a run stops half-way,
+a BED of an earlier run with the same `OUT`, `SAMPLE` and `MODEL` stays as it was.
 
 Every option, what it does, and the program default:
 
@@ -392,7 +402,7 @@ cmp <(grep -v '^#Command' <aln1>/reads.ps4g) <(grep -v '^#Command' <aln2>/reads.
 ```
 
 Both hold with release 1.0 (sim00001 and sim00002, with and without `--no-tsv`; measured 30 December 2026), and it gives
-the `reads.npy` and `.bins.tsv` checksums and the `maize_best25` rows below. The other modes were not re-run with it.
+the `reads.npy` and `.bins.tsv` checksums and the maize rows below. The grape-model decodes were not re-run with it.
 
 | Sample | Item | Value |
 |---|---|---|
