@@ -14,7 +14,7 @@
 # The per-read table raw.tsv is deleted (it is large and not used downstream); set KEEP_TSV=1 to keep it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-source "${GRITS_ENV:-$HERE/grits.env}"
+source "$HERE/load_env.sh"   # GRITS_ENV or grits.env, plus the older variable names
 REPO=$(cd "$HERE/../../../.." && pwd)
 [ $# -ge 3 ] || { sed -n '2,13p' "$0"; exit 2; }
 for v in GRITS_PHG_ROPEWALK GRITS_INDEX GRITS_LIFT GRITS_PY; do

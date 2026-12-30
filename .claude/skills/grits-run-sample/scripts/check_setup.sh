@@ -3,7 +3,7 @@
 #   check_setup.sh [--vcf]      (--vcf also checks the optional BED->VCF resources)
 # Prints one line per check; exits 1 if anything required is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
-source "${GRITS_ENV:-$HERE/grits.env}"
+source "$HERE/load_env.sh"   # GRITS_ENV or grits.env, plus the older variable names
 bad=0
 ok()   { printf '  ok    %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; bad=1; }

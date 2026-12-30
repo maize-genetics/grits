@@ -24,7 +24,7 @@ S=/path/to/grits/.claude/skills/grits-run-sample/scripts
 | Resource | Variable | Notes |
 |---|---|---|
 | GRITS code | — | `git clone https://github.com/maize-genetics/grits`, on a branch containing this guide (the decode needs preset `placedfix_hetdel_hs_peel`). |
-| phg-ropewalk | `GRITS_PHG_ROPEWALK` | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg) release 1.0 (tag `phg-ropewalk-1.0`) or later: `git checkout phg-ropewalk-1.0 && make` in a clone. The binary is `phg-ropewalk` (called `ropebwt3` before the rename). The [release page](https://github.com/maize-genetics/PHG-Ropewalk/releases/tag/phg-ropewalk-1.0) also has a prebuilt Linux x86_64 binary. Release 1.0 includes `a96d921` (sorted hits, `--no-tsv`); so does `develop` at or after the rename, commit `6a2ae6f`. The old variable name `GRITS_ROPEBWT3` is still read (deprecated). Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (`a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
+| phg-ropewalk | `GRITS_PHG_ROPEWALK` | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg) release 1.0 (tag `phg-ropewalk-1.0`) or later: `git checkout phg-ropewalk-1.0 && make` in a clone. The binary is `phg-ropewalk` (called `ropebwt3` before the rename). The [release page](https://github.com/maize-genetics/PHG-Ropewalk/releases/tag/phg-ropewalk-1.0) also has a prebuilt Linux x86_64 binary. Release 1.0 includes `a96d921` (sorted hits, `--no-tsv`); so does `develop` at or after the rename, commit `6a2ae6f`. The old variable name `GRITS_ROPEBWT3` is still read (deprecated; section 3). Older builds lack `--err-noclip`. Since ropebwt3-phg PR #15 (`a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
 | FM-index of the founder assemblies | `GRITS_INDEX` | `.fmd`, with `.fmd.ssa` and `.fmd.len.gz` beside it (~8 GB for maize). For maize, copy the lab's v2 25-founder index; for anything else, build one (section 2). |
 | Reference assembly name | `GRITS_REF_PREFIX` | the assembly the lift and BED coordinates are relative to. Default `B73`. |
 | Lift | `GRITS_LIFT` | ask the lab for its copy, or build it from the index (section 2), ~4 min, 10 GB RAM. It must be `-k 50 -s 200`. |
@@ -110,6 +110,10 @@ $S/check_setup.sh        # add --vcf to also check the VCF-step resources
 `check_setup.sh` prints one line per resource and must end with `All required resources found.` It also
 checks that the reference assembly is in the index and compares the number of assemblies with the checkpoint's
 founder count.
+
+A copy of `grits.env` from before the rename, which only sets `GRITS_ROPEBWT3`, keeps working: after reading the
+file, the scripts take the first of `GRITS_PHG_ROPEWALK`, `GRITS_ROPEBWT3` (deprecated) and `PHG_ROPEWALK` that is
+set. `check_setup.sh` prints a note when the old name is the one in use.
 
 ## 4. Align
 
