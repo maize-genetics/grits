@@ -6,7 +6,8 @@ removed; the maize modes now decode whole chromosomes without peel; see "21 Dece
 (ropebwt3-phg `a96d921`: refmap hits in sorted order by default and `--no-tsv`; new checksums in section 8). Later on 28 December 2026 ropebwt3-phg was renamed
 **PHG-Ropewalk** (https://github.com/maize-genetics/PHG-Ropewalk) and its binary `ropebwt3` became `phg-ropewalk`;
 commands, options and outputs are unchanged, so the steps below name the new binary. Release 1.0 (tag
-`phg-ropewalk-1.0`) contains these changes and is the version to install now; the checksums were not re-run with it.
+`phg-ropewalk-1.0`) contains these changes and is the version to install now; it reproduces the read-matrix checksums of
+section 8 (measured 30 December 2026) and the `maize_best25` calls there; the other modes were not re-run with it.
 Covers the 61-haplotype Vitis panel (reference PN40024-T2T), amplicon (rhAmpSeq) and whole-genome
 (skim/WGS) samples. Everything here was run and checked on our side; numbers are labelled **measured** or
 **inferred**. Sections 0 and 6 are about the earlier (16 Dec) settings and results.
@@ -151,7 +152,7 @@ Flag-by-flag, your refmap command (from your `refmap.log`, identical in all 40) 
 
 | Item | Version we used | Notes |
 |---|---|---|
-| PHG-Ropewalk (formerly ropebwt3-phg), current | Install release 1.0 (tag `phg-ropewalk-1.0`) or later; binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk 1.0 (based on ropebwt3 3.10-r281)`. It contains the rename (`6a2ae6f`) and `a96d921` ("Merge pull request #15 … refmap-speed-integration"). Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281`; they were not re-run with the 1.0 binary | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
+| PHG-Ropewalk (formerly ropebwt3-phg), current | Install release 1.0 (tag `phg-ropewalk-1.0`) or later; binary `phg-ropewalk`, `phg-ropewalk version` prints `PHG-Ropewalk 1.0 (based on ropebwt3 3.10-r281)`. It contains the rename (`6a2ae6f`) and `a96d921` ("Merge pull request #15 … refmap-speed-integration"). Our 28 Dec checksums (section 8) were made with `a96d921` itself, whose binary is still called `ropebwt3` and prints `3.10-r281`; the 1.0 binary gives the same read matrices and `maize_best25` calls (measured 30 Dec); the other modes were not re-run with it | Needed for `--no-tsv` (section 3). Sorted hit order by default changes a small share of matrix rows (section 8); `--original-hit-order` reproduces the `ca21f5f` matrices byte for byte (measured). refmap is ~3-10x faster than `ca21f5f`. |
 | ropebwt3-phg, earlier runs (sections 0, 6 and the earlier checksums) | `ropebwt3 version` prints `3.10-r281`; built from commit `ca21f5f` (develop, "Merge pull request #11 … asmqc", 10 Dec 2026) | develop is now at `40f341d`; nothing in `refmap` changed between the two (only asmqc). The version string is not bumped per commit, so `3.10-r281` alone does not identify the build. Your 40 alignments were made with a binary printing the same version and are byte-identical to ours (section 6). |
 | GRITS, recommended default (section R) | GitHub branch `grape-decode-modes` (maize-genetics/grits), commit `7eb3c81` or later (decoder code unchanged since `fdfb7df`, 17 Dec 2026), stacked on branch `grape-training-set` `7383408` | Our local branch name: `local/peel-wholechrom`. Adds default-off decode options: factorised pair decode (`hap_decode=dict(mode="factor")`, also for the whole-chromosome decode), peel on the whole-chromosome decode, pooled multi-sample decode. With them off it reproduces every earlier checksum in section 8 (re-run 18 Dec, measured). |
 | GRITS, current (21 Dec 2026) | local branch `local/wholechrom-only` (stacked on `grape-decode-modes` `f0662cb`; GitHub name pending) | Whole-chromosome decode only (the window decode is removed); factorised pair decode by default. Reproduces the `grape61_v2wgs` checksums of section 8 byte for byte (measured 21 Dec). |
@@ -193,6 +194,16 @@ same command with `ropebwt3`): `--no-tsv` is new there, and refmap now lists eac
 the "earlier" checksums of section 8) byte for byte, add `--original-hit-order`; to get the per-read table again,
 leave out `--no-tsv` and write stdout to a file (`| gzip -1 > <aln>/refmap.tsv.gz`, as before).
 
+**Give every comparison its own output folder** (another hit order, other refmap options, another binary, index or
+reads file): a new `<aln>`, or a new `OUT` with `run_grits_grape.sh`. The script keeps a finished alignment and
+records how it was made in `OUT/SAMPLE/align/reads.npy.settings` (path, md5 and version line of the binary; index,
+lift and reads files with their sizes; every refmap option except `-M` and `-t`, which do not change the output). A later
+run with the same `OUT` and `SAMPLE` reuses the matrix only if all of these are the same; otherwise it stops
+(exit 3), shows the differences and leaves the files alone. Then use a fresh `OUT`, or remove
+`OUT/SAMPLE/align` to align again. A matrix made by the script before 30 December 2026 has no such file, so the
+script stops as well; if you know it was made with the current settings, run once with `ACCEPT_ALIGNMENT=1` to
+reuse it and record the current settings for it.
+
 Every option, what it does, and the program default:
 
 | Option | What it does | Program default |
@@ -219,7 +230,7 @@ Every option, what it does, and the program default:
 | `--err-noclip` | count edits per base, read ends not free | **off** (legacy event count) |
 | `--err-max-events=1` | reject reads with more than 1 edit against the carrier | **off** |
 | `--filter-stats`, `--err-stats` | extra columns in the per-read table only (none is written with `--no-tsv`); matrix unchanged; kept so the option set is the one of all earlier runs | off |
-| `--no-tsv` | do not write the per-read table to stdout; nothing after the alignment reads it (read counts by status are in `refmap.log`, line `rows by status`). It implies `--filter-early` (reads failing `--min-core-len` / `--err-max-events` are rejected before they are located; faster); the npy / ps4g output is byte-identical with and without it (measured, section 8) | off (table written) |
+| `--no-tsv` | do not write the per-read table to stdout; nothing after the alignment reads it (read counts by status are in `refmap.log`, line `rows by status`). It implies `--filter-early` (reads failing `--min-core-len` / `--err-max-events` are rejected before they are located; faster); the `.npy` matrix and its `.tsv` files are byte-identical with and without it, and the PS4G is identical apart from its `#Command` line, which records the command (measured, section 8) | off (table written) |
 | hit order | sorted (sequence, position), independent of the index's SA sampling; `--original-hit-order` gives the order of builds before `a96d921` | sorted (since `a96d921`) |
 
 Options we do **not** use: `--label-bed` (training labels only; writes the last two npy columns), `--paired`,
@@ -366,8 +377,18 @@ no-filter run (medians per sample).
 
 **Current (28 December 2026): ropebwt3-phg `a96d921`, step 1 as in section 3 (sorted hits, `--no-tsv`), GRITS
 `develop` (whole-chromosome decode only), `run_grits_grape.sh` of this package; grape model on GPU (H200), maize
-model on CPU with 2 threads; measured.** The npy / ps4g files are the same with and without `--no-tsv` (byte-identical,
-both samples).
+model on CPU with 2 threads; measured.** `reads.npy` and its `.bins.tsv`, `.gametes.tsv` and `.layout.tsv` are byte-identical as whole
+files with and without `--no-tsv` (both samples). `reads.ps4g` is identical apart from its `#Command` line: that
+line records the full command, so any other option, output path or program name changes it, and a whole-file `cmp`
+or md5 of a PS4G reports a difference (no PS4G checksum is listed here for that reason). To compare two runs:
+
+```
+cmp <aln1>/reads.npy <aln2>/reads.npy
+cmp <(grep -v '^#Command' <aln1>/reads.ps4g) <(grep -v '^#Command' <aln2>/reads.ps4g)
+```
+
+Both hold with release 1.0 (sim00001 and sim00002, with and without `--no-tsv`; measured 30 December 2026), and it gives
+the `reads.npy` and `.bins.tsv` checksums and the `maize_best25` rows below. The other modes were not re-run with it.
 
 | Sample | Item | Value |
 |---|---|---|
@@ -402,7 +423,7 @@ checksum further below byte for byte, so all differences come from the hit order
   93.37 / 98.05 -> 93.35 / 98.03, maize_parents 95.27 / 97.97 -> 95.24 / 97.95. All within +-0.1 points by name.
 
 The tables below were made with refmap before `a96d921` (`ca21f5f`); reproduce them with `--original-hit-order`
-added to step 1.
+added to step 1, in an output folder of their own (section 3).
 
 **Earlier modes (512-row window decode + peel; reproducible only with GRITS `f0662cb`, script of that commit).**
 From our exact-settings run (same files the script `run_grits_grape.sh` produced on its end-to-end test). `BED` is

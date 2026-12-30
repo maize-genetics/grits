@@ -28,7 +28,8 @@ PARENTS=${PARENTS:-}                     # for maize_parents: comma-separated ha
 RB3=${RB3:-${PHG_ROPEWALK:-<phg-ropewalk>}}   # phg-ropewalk binary (PHG-Ropewalk, formerly ropebwt3-phg; any path, also a
                                          #   pre-rename build called ropebwt3): release 1.0 (tag phg-ropewalk-1.0) or later,
                                          #   or any build from a96d921 on (needs --no-tsv; sorted hits by default).
-                                         #   Add --original-hit-order to step 1 to reproduce pre-a96d921 matrices.
+                                         #   Add --original-hit-order to step 1 (and use a fresh OUT) to reproduce
+                                         #   pre-a96d921 matrices.
                                          #   Set via RB3 or PHG_ROPEWALK
 INDEX_DIR=${INDEX_DIR:-<index_dir>}      # Vitis_subset_index: pan.fmd, pan.fmd.ssa, pan.fmd.len.gz, pan.k50_s200.lift
 GRITS_REPO=${GRITS_REPO:-<grits_repo>}   # GRITS checkout (folder that contains src/python/crf/train_diploid_indel.py);
@@ -38,6 +39,8 @@ PYTHON=${PYTHON:-python}                 # Python with torch, lightning, numpy, 
 GRAPE_V2_CKPT=${GRAPE_V2_CKPT:-<grape_v2wgs_checkpoint>}   # grape-v2wgs-stage2/last.ckpt (sha256 ff088234...)
 MAIZE_CKPT=${MAIZE_CKPT:-<maize_checkpoint>}   # v6cfullfe-stage2B/last.ckpt (sha256 8dbe647f...)
 THREADS=${THREADS:-8}                    # refmap threads (output does not depend on it)
+ACCEPT_ALIGNMENT=${ACCEPT_ALIGNMENT:-}   # 1 = reuse an existing alignment that has no recorded settings (made by an earlier
+                                         #   version of this script): only if you know how it was made
 DEVICE=${DEVICE:-auto}                   # gpu | cpu | auto (= our reference runs: grape models on GPU, maize on CPU)
 GPU_ID=${GPU_ID:-0}                      # which GPU when DEVICE=gpu
 CPU_THREADS=${CPU_THREADS:-2}            # torch threads for a CPU decode (our maize runs used 2)
@@ -57,14 +60,61 @@ case $MODEL in grape61_v2wgs|maize_best25|maize_parents) ;;
 [ "$DEVICE" = auto ] && { case $MODEL in grape61_v2wgs) DEVICE=gpu;; *) DEVICE=cpu;; esac; }
 
 # 1. align (standard grape refmap settings; every option is explained in EXACT_PARAMETERS.md). --no-tsv: the per-read
-#    table is not used by any later step, so it is not written (read counts by status are in refmap.log)
+#    table is not used by any later step, so it is not written (read counts by status are in refmap.log).
+#    A finished alignment is reused only if it was made with the same settings: they are recorded in
+#    align/reads.npy.settings (binary, index, lift, reads, every refmap option) and compared on the next run.
+#    To compare settings, give each one its own OUT.
+REFMAP_OPTS=(-l 19 --ref-prefix=PN40024-T2T_ --lift="$INDEX_DIR/pan.k50_s200.lift" --max-occ=-1
+  --ps4g="$A/reads.ps4g" --bin-size=256 --npy="$A/reads.npy" --anchor-dist-npy --anchor-dist-thresh=2000
+  --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1
+  --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1
+  --filter-stats --err-stats --no-tsv)
+
+file_id() {   # resolved path and size of an input file
+  if [ -f "$1" ]; then printf '%s (%s bytes)\n' "$(readlink -f "$1")" "$(($(wc -c < "$1")))"; else echo "$1 (not found)"; fi
+}
+align_settings() {   # everything that decides the matrix; -M and -t are left out: they do not change the output
+  local bin; bin=$(command -v "$RB3" || true)
+  if [ -n "$bin" ]; then
+    echo "binary: $(readlink -f "$bin")"
+    echo "binary md5: $(md5sum < "$bin" | cut -c1-32)"       # two builds can print the same version
+    echo "binary version: $("$bin" version 2>&1 | head -1 || true)"
+  else
+    echo "binary: $RB3 (not found)"
+  fi
+  echo "index: $(file_id "$INDEX_DIR/pan.fmd")"
+  echo "lift: $(file_id "$INDEX_DIR/pan.k50_s200.lift")"
+  echo "reads: $(file_id "$READS")"
+  local o
+  for o in "${REFMAP_OPTS[@]}"; do     # output files by name only, so a moved OUT still matches
+    case $o in --ps4g=*|--npy=*) o="${o%%=*}=${o##*/}";; --lift=*) o="--lift=<lift>";; esac
+    echo "refmap option: $o"
+  done
+}
+SETTINGS=$A/reads.npy.settings
+NOW=$(align_settings)
 if [ ! -s "$A/reads.npy" ]; then
-  "$RB3" refmap -M -t "$THREADS" -l 19 --ref-prefix=PN40024-T2T_ --lift="$INDEX_DIR/pan.k50_s200.lift" --max-occ=-1 \
-    --ps4g="$A/reads.ps4g" --bin-size=256 --npy="$A/reads.npy" --anchor-dist-npy --anchor-dist-thresh=2000 \
-    --lift-local-win=20000 --lift-chain-nb=3 --lift-chain-interp --placed-min-chr-agree=1 --exact-min-asm-agree=1 \
-    --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1 \
-    --filter-stats --err-stats --no-tsv \
-    "$INDEX_DIR/pan.fmd" "$READS" 2> "$A/refmap.log"
+  rm -f "$SETTINGS"
+  "$RB3" refmap -M -t "$THREADS" "${REFMAP_OPTS[@]}" "$INDEX_DIR/pan.fmd" "$READS" 2> "$A/refmap.log"
+  printf '%s\n' "$NOW" > "$SETTINGS"      # only after refmap succeeded
+elif [ ! -s "$SETTINGS" ]; then
+  if [ "$ACCEPT_ALIGNMENT" != 1 ]; then
+    { echo "STOP: $A/reads.npy exists but has no recorded alignment settings (made by an earlier version of this"
+      echo "script, or its refmap run was interrupted), so it cannot be checked against the current settings."
+      echo "Use a fresh OUT, or remove $A to align again. If you know it was made with the current settings, run once"
+      echo "with ACCEPT_ALIGNMENT=1: it is then reused and the current settings are recorded for it."; } >&2
+    exit 3
+  fi
+  printf '%s\n' "# accepted with ACCEPT_ALIGNMENT=1, not checked: the settings below are those of the accepting run" \
+    "$NOW" > "$SETTINGS"
+  echo "reusing $A/reads.npy, accepted without a check (ACCEPT_ALIGNMENT=1)"
+elif ! DIFF=$(diff <(grep -v '^#' "$SETTINGS") <(printf '%s\n' "$NOW")); then
+  { echo "STOP: $A/reads.npy was made with other alignment settings (< recorded, > this run):"
+    printf '%s\n' "$DIFF" | grep '^[<>]'
+    echo "Use a fresh OUT for this run (each comparison needs its own output folder), or remove $A to align again."; } >&2
+  exit 3
+else
+  echo "reusing $A/reads.npy (same alignment settings)"
 fi
 
 # 2. founders offered + 512-row windows (the decode folder must be named after the sample: BED names use it)
