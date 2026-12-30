@@ -3,6 +3,7 @@
 # reference amplicon samples; alignments reused by symlink; prints the md5 line to compare with EXACT_PARAMETERS.md s.8.
 . "$(dirname "$0")/env.sh"; set -uo pipefail
 G=$W/grape; R=$G/run_guide_test_1218; T=$S/grape_e2e; mkdir -p $T
+export ACCEPT_ALIGNMENT=1   # the linked alignments have no recorded settings
 export PYTHON=$PY RB3=/workdir/zrm22/HackathonJun2026/ropebwt_refMap/ropebwt3-phg/.claude/worktrees/develop-build/ropebwt3
 export INDEX_DIR=$G/Vitis_subset_index GRAPE_V2_CKPT=$G/models/checkpoints/grape-v2wgs-stage2/last.ckpt THREADS=4
 for x in "hp1 sim00001" "y52 sim00002"; do set -- $x

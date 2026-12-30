@@ -9,7 +9,7 @@
 # chr1,...,chr10). Takes ~45 min per sample with the 14 GB maize panel VCF.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-source "${GRITS_ENV:-$HERE/grits.env}"
+source "$HERE/load_env.sh"   # GRITS_ENV or grits.env, plus the older variable names
 [ $# -eq 2 ] || { sed -n '2,9p' "$0"; exit 2; }
 [ -n "${GRITS_PANEL_VCF:-}" ] || { echo "GRITS_PANEL_VCF is not set: export it or set it in a copy of grits.env (GRITS_ENV)" >&2; exit 2; }
 OUT=$1; S=$2

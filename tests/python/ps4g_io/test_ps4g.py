@@ -290,7 +290,8 @@ def test_parse_sample_gamete_suffixed():
 
 @pytest.mark.parametrize("line", [
     "#gamete\tgameteIndex\tcount",
-    "#Command: ropebwt3 refmap --ref-prefix=B73 --max-occ=-1",
+    "#Command: ropebwt3 refmap --ref-prefix=B73 --max-occ=-1",   # files from before the PHG-Ropewalk rename
+    "#Command: phg-ropewalk refmap --ref-prefix=B73 --max-occ=-1",
     "#version=2.0",
     "#PS4G",
 ])

@@ -44,6 +44,9 @@ from pathlib import Path
 import numpy as np
 
 REFMAP_ROOT = Path(os.environ.get("GRITS_REFMAP_ROOT", "/nonexistent-GRITS_REFMAP_ROOT-unset"))
+# Pinned on purpose to an old refmap build (branch refmap-ps4g-numpy). Builds from before the rename of
+# ropebwt3-phg to PHG-Ropewalk produce a binary called `ropebwt3` (and live in the local
+# `ropebwt3-phg` checkout), so the old name stays here; do not change it to `phg-ropewalk`.
 BIN = REFMAP_ROOT / "ropebwt3-phg/.claude/worktrees/refmap-ps4g-numpy/ropebwt3"
 LIFT = REFMAP_ROOT / "rope_bwt_index/maizeFastaIndex_SampleContig.lift"
 FMD = REFMAP_ROOT / "rope_bwt_index/maizeFastaIndex_SampleContig.fmd"

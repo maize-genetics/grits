@@ -3,7 +3,7 @@
 #   check_setup.sh [--vcf]      (--vcf also checks the optional BED->VCF resources)
 # Prints one line per check; exits 1 if anything required is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
-source "${GRITS_ENV:-$HERE/grits.env}"
+source "$HERE/load_env.sh"   # GRITS_ENV or grits.env, plus the older variable names
 bad=0
 ok()   { printf '  ok    %s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; bad=1; }
@@ -11,16 +11,18 @@ need() { [ -e "$2" ] && ok "$1: $2" || fail "$1 missing: $2"; }
 
 echo "Required:"
 unset_vars=
-for v in GRITS_ROPEBWT3 GRITS_INDEX GRITS_LIFT GRITS_CKPT GRITS_PY; do [ -n "${!v:-}" ] || unset_vars="$unset_vars $v"; done
+for v in GRITS_PHG_ROPEWALK GRITS_INDEX GRITS_LIFT GRITS_CKPT GRITS_PY; do [ -n "${!v:-}" ] || unset_vars="$unset_vars $v"; done
 if [ -n "$unset_vars" ]; then
   fail "not set:$unset_vars (export them, or set them in a copy of grits.env and point GRITS_ENV at it)"
   echo "Set every required path first (see references/inputs.md)."
   exit 1
 fi
-[ -x "$GRITS_ROPEBWT3" ] && ok "ropebwt3: $GRITS_ROPEBWT3" || fail "ropebwt3 not executable: $GRITS_ROPEBWT3"
-if [ -x "$GRITS_ROPEBWT3" ]; then
-  "$GRITS_ROPEBWT3" refmap 2>&1 | grep -q -- '--err-noclip' && ok "ropebwt3 has the promoted refmap options" \
-    || fail "ropebwt3 is too old (no --err-noclip): build maize-genetics/ropebwt3-phg branch develop"
+[ -n "${GRITS_ROPEBWT3:-}" ] && [ "$GRITS_PHG_ROPEWALK" = "$GRITS_ROPEBWT3" ] \
+  && echo "  note  GRITS_ROPEBWT3 is deprecated: set GRITS_PHG_ROPEWALK instead"
+[ -x "$GRITS_PHG_ROPEWALK" ] && ok "phg-ropewalk: $GRITS_PHG_ROPEWALK" || fail "phg-ropewalk not executable: $GRITS_PHG_ROPEWALK"
+if [ -x "$GRITS_PHG_ROPEWALK" ]; then
+  "$GRITS_PHG_ROPEWALK" refmap 2>&1 | grep -q -- '--err-noclip' && ok "phg-ropewalk has the promoted refmap options" \
+    || fail "phg-ropewalk is too old (no --err-noclip): build maize-genetics/PHG-Ropewalk release 1.0 (tag phg-ropewalk-1.0) or later"
 fi
 need "index" "$GRITS_INDEX"
 need "index .ssa" "$GRITS_INDEX.ssa"

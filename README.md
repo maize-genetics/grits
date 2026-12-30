@@ -41,12 +41,16 @@ Input: FASTQ reads (short reads, ~0.1x-1x). Output: one BED of founder pairs per
 The released model was trained on maize with 25 founders (B73 + 24 NAM); other species and panels of up to 25
 assemblies run too, but are **experimental and not yet validated**. Full guide: [docs/run-sample.md](docs/run-sample.md).
 
-**1. Build the aligner** (ropebwt3 with the GRITS `refmap` options):
+**1. Build the aligner**: `phg-ropewalk` from [PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk)
+(formerly ropebwt3-phg, whose binary was called `ropebwt3`), release 1.0 (tag `phg-ropewalk-1.0`) or later:
 
 ```bash
-git clone https://github.com/maize-genetics/ropebwt3-phg
-cd ropebwt3-phg && git checkout develop && make && cd ..
+git clone https://github.com/maize-genetics/PHG-Ropewalk
+cd PHG-Ropewalk && git checkout phg-ropewalk-1.0 && make && cd ..
 ```
+
+The [release page](https://github.com/maize-genetics/PHG-Ropewalk/releases/tag/phg-ropewalk-1.0) also has a
+prebuilt Linux x86_64 binary.
 
 **2. Set up GRITS** (Linux, NVIDIA GPU with ~30 GB free recommended):
 
@@ -65,11 +69,11 @@ cd grits && pixi install                   # default env; its torch already supp
   echo "8dbe647f8032ae8ab9f84ec5b99cab2bd4c0bd8ba9fe01887a41f502020074cb  ../grits-model/v6cfullfe-stage2B.last.ckpt" | sha256sum -c   # must end with: OK
   ```
 - maize: the lab's v2 25-founder FM-index (`.fmd` + `.fmd.ssa` + `.fmd.len.gz`), then build the lift (~4 min):
-  `ropebwt3 lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa`
+  `phg-ropewalk lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa`
 - another species or panel: build the index and lift from one FASTA per assembly (at most 25, reference first):
 
 ```bash
-R=/path/to/ropebwt3-phg/ropebwt3; REF=RefName; ASM="RefName Asm2 Asm3"   # names must not contain "_"
+R=/path/to/PHG-Ropewalk/phg-ropewalk; REF=RefName; ASM="RefName Asm2 Asm3"   # names must not contain "_"
 mkdir -p ren
 for a in $ASM; do sed "s/^>\([^ \t]*\).*/>${a}_\1/" /path/to/fastas/$a.fa > ren/$a.fa; done   # >chr1 -> >RefName_chr1
 set -- $ASM; $R build -t 30 -bo pan.fmr ren/$1.fa; shift
@@ -85,7 +89,7 @@ $R lift --ref-prefix=$REF -k 50 -s 200 -t 16 -o pan.k50_s200.lift pan.fmd ren/$R
 
 ```bash
 export GRITS_WORKDIR=$PWD                    # required; the variables below override the defaults under it
-export GRITS_ROPEBWT3=/path/to/ropebwt3-phg/ropebwt3
+export GRITS_PHG_ROPEWALK=/path/to/PHG-Ropewalk/phg-ropewalk   # old name GRITS_ROPEBWT3 still read
 export GRITS_INDEX=/path/to/maizeFastaIndex_SampleContig_v2.fmd
 export GRITS_LIFT=/path/to/k50_s200.lift
 export GRITS_REF_PREFIX=B73                  # your reference assembly's name (RefName above) for other panels

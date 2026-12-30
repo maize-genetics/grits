@@ -99,6 +99,9 @@ MANIFEST = "/workdir/shared_files/grits_crf_evaluation/reads/maize/simulated_val
 GWC = WORK / "results/eval_suite/_reference/genewindow"
 SEED = WORK / "scratch/gene_window_eval/v2"
 MMI_DIR = WORK / "scratch/gene_window_eval/mmi"
+# Pinned on purpose to an old refmap build (branch the seq-extract v3 `extract --project-only` build). Builds from before the rename of
+# ropebwt3-phg to PHG-Ropewalk produce a binary called `ropebwt3` (and live in the local
+# `ropebwt3-phg` checkout), so the old name stays here; do not change it to `phg-ropewalk`.
 RB3 = WORK / "scratch/seq_extract_ropebwt/ropebwt3_v3"
 IDX = Path(os.path.join(os.environ.get("GRITS_REFMAP_ROOT", "/nonexistent-GRITS_REFMAP_ROOT-unset"), "rope_bwt_index_v2"))      # read only
 FMD = IDX / "maizeFastaIndex_SampleContig_v2.fmd"

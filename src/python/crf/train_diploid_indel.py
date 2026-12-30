@@ -177,7 +177,7 @@ def _het_scale_indel(feats_block, het_inbred, het_outbred):
     """Same Jaccard-of-adjacent-match-sets proxy as train_diploid._het_scale,
     computed over the MATCH view (ternary==1) — bit-identical arithmetic to
     the existing binary path, since ternary==1 IS today's binary presence
-    (verified against ropebwt3-phg's rb3_lift_ternary_state). Only the two
+    (verified against PHG-Ropewalk's rb3_lift_ternary_state). Only the two
     calibration endpoints are parameterized rather than hardcoded: the
     simulator now models coverage/deletions, which shifts this proxy's
     distribution even though the definition of "supported" hasn't changed."""

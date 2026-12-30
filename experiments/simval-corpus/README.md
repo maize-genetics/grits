@@ -24,6 +24,8 @@ export GRITS_REFMAP_ROOT=...        # holds rope_bwt_index_v2/ and the ropebwt3 
 Every command below assumes these are set. Third-party binaries used:
 `refmap` (a ropebwt3 fork) at
 `$GRITS_REFMAP_ROOT/ropebwt3-phg/.claude/worktrees/refmap-ps4g-numpy/ropebwt3`,
+(pinned on purpose: builds from before the rename of ropebwt3-phg to PHG-Ropewalk produce a binary
+called `ropebwt3`, so these scripts keep the old name),
 `wgsim` at `/programs/samtools-1.20/bin/wgsim`, `bgzip` at
 `/programs/htslib-1.20/bin/bgzip`.
 

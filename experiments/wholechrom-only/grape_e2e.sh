@@ -5,6 +5,7 @@
 # unchanged). Guarded GPU pick before every GPU launch.
 . "$(dirname "$0")/env.sh"; set -uo pipefail
 G=$W/grape; R=$G/run_guide_test_1218; T=$S/grape_e2e; mkdir -p $T
+export ACCEPT_ALIGNMENT=1   # the linked alignments have no recorded settings
 export PYTHON=$PY RB3=/workdir/zrm22/HackathonJun2026/ropebwt_refMap/ropebwt3-phg/.claude/worktrees/develop-build/ropebwt3
 export INDEX_DIR=$G/Vitis_subset_index GRAPE_V2_CKPT=$G/models/checkpoints/grape-v2wgs-stage2/last.ckpt MAIZE_CKPT=$CK THREADS=4
 PAR=Vvini-F235-hap1,Vvini-F235-hap2,Vpias-DVIT2027-hap1,Vpias-DVIT2027-hap2,Hybrd-Y52212315-hap1,Hybrd-Y52212315-hap2

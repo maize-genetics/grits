@@ -10,10 +10,10 @@ is tied to one specific 25-founder panel, so the index, lift and checkpoint must
 
 | Variable | What it is | How to get it |
 |---|---|---|
-| `GRITS_ROPEBWT3` | ropebwt3 with the GRITS `refmap` options | Build [maize-genetics/ropebwt3-phg](https://github.com/maize-genetics/ropebwt3-phg), branch `develop` (PR #10 merged the GRITS options there): `git clone https://github.com/maize-genetics/ropebwt3-phg && cd ropebwt3-phg && git checkout develop && make`. `check_setup.sh` confirms the build has `--err-noclip`. Since ropebwt3-phg PR #15 (develop `a96d921`, 28 Dec 2026) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
+| `GRITS_PHG_ROPEWALK` | the `phg-ropewalk` binary, with the GRITS `refmap` options | Build [maize-genetics/PHG-Ropewalk](https://github.com/maize-genetics/PHG-Ropewalk) (formerly ropebwt3-phg; its binary was called `ropebwt3` before the rename), release 1.0 (tag `phg-ropewalk-1.0`) or later: `git clone https://github.com/maize-genetics/PHG-Ropewalk && cd PHG-Ropewalk && git checkout phg-ropewalk-1.0 && make`. The old variable name `GRITS_ROPEBWT3` is still read (deprecated), whether exported or set in an older copy of `grits.env` that `GRITS_ENV` points at; the first of `GRITS_PHG_ROPEWALK`, `GRITS_ROPEBWT3`, `PHG_ROPEWALK` that is set is used; an older `ropebwt3` build with the GRITS options also still runs if the variable points at it. `check_setup.sh` confirms the build has `--err-noclip`. Since ropebwt3-phg PR #15 (`a96d921`, 28 Dec 2026, included in release 1.0) refmap lists hits in sorted (sequence, position) order: matrices and calls can differ slightly from earlier builds; add `--original-hit-order` to the refmap command to reproduce older outputs exactly. |
 | `GRITS_INDEX` | FM-index of the 25 founder assemblies (`.fmd`), with `.fmd.ssa` and `.fmd.len.gz` beside it | Ask the lab for the v2 maize index (about 8 GB). To rebuild, see below. |
 | `GRITS_REF_PREFIX` | name of the reference assembly in the index (default `B73`) | For another panel, the assembly you built the lift against. |
-| `GRITS_LIFT` | anchor map from each founder to the reference, `-k 50 -s 200` | Ask the lab for its copy, or build one: `ropebwt3 lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa` takes about 4 min and 10 GB RAM. It must be k50/s200: the read-placement fix relies on dense anchors. |
+| `GRITS_LIFT` | anchor map from each founder to the reference, `-k 50 -s 200` | Ask the lab for its copy, or build one: `phg-ropewalk lift --ref-prefix=B73 -k 50 -s 200 -t 16 -o k50_s200.lift INDEX.fmd B73.fa` takes about 4 min and 10 GB RAM. It must be k50/s200: the read-placement fix relies on dense anchors. |
 | `GRITS_CKPT` | the promoted model checkpoint (`v6cfullfe-stage2B.last.ckpt`, 23 MB) | Download it from the GRITS release `model-v6cfullfe-stage2B` (see "Getting the checkpoint" below). It is trained for exactly this panel. |
 | `GRITS_PY`, `GRITS_LD` | Python with torch, pytorch_lightning, numpy, pandas | The repo's default pixi environment works: `pixi install` (its torch build supports CUDA; the `gpu` environment is not needed and currently fails to build `mamba-ssm`), then set `GRITS_PY` to its python and `GRITS_LD` to its `lib/`. |
 
@@ -65,17 +65,17 @@ with PHGv2 `rope-bwt-chr-index`, which does exactly these steps:
 # 1. rename (assumes headers like ">chr1 ..."); one file per founder
 for f in B73 B97 CML103 ... Tzi8; do sed "s/^>\([^ \t]*\).*/>${f}_\1/" /data/nam/$f.fa > ren/${f}_renamed.fa; done
 # 2. incremental build, panel order
-ropebwt3 build -t30 -bo pan.fmr ren/B73_renamed.fa
+phg-ropewalk build -t30 -bo pan.fmr ren/B73_renamed.fa
 for f in B97 CML103 ... Tzi8; do
-  ropebwt3 build -t30 -i pan.fmr -bo pan_tmp.fmr ren/${f}_renamed.fa && mv pan_tmp.fmr pan.fmr
+  phg-ropewalk build -t30 -i pan.fmr -bo pan_tmp.fmr ren/${f}_renamed.fa && mv pan_tmp.fmr pan.fmr
 done
 # 3. static index, suffix array, names and lengths, then the lift
-ropebwt3 build -i pan.fmr -do pan.fmd
-ropebwt3 ssa -t30 -s8 -o pan.fmd.ssa pan.fmd
+phg-ropewalk build -i pan.fmr -do pan.fmd
+phg-ropewalk ssa -t30 -s8 -o pan.fmd.ssa pan.fmd
 for f in B73 B97 CML103 ... Tzi8; do   # contig name and length per line, each file separately
   awk '/^>/{if(n!="")print n"\t"l; n=substr($1,2); l=0; next}{l+=length($0)}END{print n"\t"l}' ren/${f}_renamed.fa
 done | gzip > pan.fmd.len.gz
-ropebwt3 lift --ref-prefix=B73 -k 50 -s 200 -t16 -o pan.k50_s200.lift pan.fmd ren/B73_renamed.fa
+phg-ropewalk lift --ref-prefix=B73 -k 50 -s 200 -t16 -o pan.k50_s200.lift pan.fmd ren/B73_renamed.fa
 ```
 
 Then run `check_setup.sh`, and decode one sample you know (e.g. a NAM founder's reads, which should come

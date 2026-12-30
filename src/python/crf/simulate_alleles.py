@@ -61,7 +61,7 @@ from pathlib import Path
 import numpy as np
 
 # --- Indel-mode (--simulate-indels) sentinels and constants ---------------
-# Matrix-1 ternary state, mirroring ropebwt3-phg's rb3_lift_ternary_state
+# Matrix-1 ternary state, mirroring PHG-Ropewalk's (formerly ropebwt3-phg) rb3_lift_ternary_state
 # exactly: deletion / diverged / match relative to reference. TERN_PAD is
 # reserved for the rare edge case where a window's generation region could
 # not produce T real rows (see _sample_rows) -- never written on a normal

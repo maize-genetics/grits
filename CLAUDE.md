@@ -9,7 +9,8 @@ under `src/python/`.
 If someone wants to impute, genotype or find the founders of their own maize sample, use the
 **`grits-run-sample` skill** (`.claude/skills/grits-run-sample/SKILL.md`). Do not assemble the pipeline from
 the training code or the experiment scripts.
-- It runs the promoted pipeline: ropebwt3-phg `develop` refmap with the promoted flags, then
+- It runs the promoted pipeline: PHG-Ropewalk (formerly ropebwt3-phg) release 1.0 (tag `phg-ropewalk-1.0`) or later,
+  `phg-ropewalk refmap` with the promoted flags, then
   `infer_real_founder_pairs(preset="placedfix_hetdel_hs_peel")` with checkpoint `v6cfullfe-stage2B`.
 - Other species or panels (up to the checkpoint's 25 founders) run experimentally: the user builds an index
   and lift, sets `GRITS_REF_PREFIX`, and the decode pads the panel. Never present non-maize results as

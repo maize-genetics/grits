@@ -6,12 +6,12 @@ for an unprojectable interval: they return a Projection whose `status` is not "o
 Reference chromosomes are handled in bare form (`chr1`); `B73_chr1`-style names are accepted and the
 reference-assembly prefix stripped.
 
-Projection table TSV (shared with `ropebwt3 extract --project-only`), header required:
+Projection table TSV (shared with `phg-ropewalk extract --project-only`), header required:
     qid  ref_contig  ref_start  ref_end  assembly  contig  start  end  strand  status
-optionally followed by `method  snap  snap_shift  raw_start  raw_end` (ropebwt3: start/end projector,
+optionally followed by `method  snap  snap_shift  raw_start  raw_end` (phg-ropewalk: start/end projector,
 start,end snap labels, start,end shifts in bp; v5+: each end's unsnapped projection CONTIG:POS:STRAND, POS a
 forward fencepost, or '.'); further columns are ignored.
-status "ok" means [start, end) on `contig`/`strand` is the projection. "ok_clamped" (ropebwt3: the projected
+status "ok" means [start, end) on `contig`/`strand` is the projection. "ok_clamped" (phg-ropewalk: the projected
 end ran past the contig end and was clamped to it) is usable as well, but flagged (Projection.clamped):
 the interval is real founder sequence, it just stops at the contig end, so the stitched haplotype may lack
 the bases beyond it. Anything else (deleted, unmapped, "projection_failed: ...") is a failure, and
@@ -155,7 +155,7 @@ DEFAULT_MAX_SPAN_RATIO = 3.0
 
 def span_implausible(ref_len: int, prj_len: int, max_excess: int = DEFAULT_MAX_SPAN_EXCESS,
                      max_ratio: float = DEFAULT_MAX_SPAN_RATIO) -> bool:
-    """ropebwt3 extract's projected-length sanity rule: implausible when the projection is BOTH more than
+    """phg-ropewalk extract's projected-length sanity rule: implausible when the projection is BOTH more than
     max_excess bp longer than the reference interval AND more than max_ratio times as long. Either
     parameter 0 turns the check off."""
     if not max_excess or not max_ratio:
@@ -165,7 +165,7 @@ def span_implausible(ref_len: int, prj_len: int, max_excess: int = DEFAULT_MAX_S
 
 class SpanCheckProvider:
     """Wrap any provider (incl. SnapProvider / TableProvider) and fail usable projections (ok and
-    ok_clamped) whose span is implausibly long, with the same status text as ropebwt3 extract."""
+    ok_clamped) whose span is implausibly long, with the same status text as phg-ropewalk extract."""
 
     def __init__(self, base, max_excess: int = DEFAULT_MAX_SPAN_EXCESS,
                  max_ratio: float = DEFAULT_MAX_SPAN_RATIO):
