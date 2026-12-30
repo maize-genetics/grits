@@ -39,8 +39,8 @@ PYTHON=${PYTHON:-python}                 # Python with torch, lightning, numpy, 
 GRAPE_V2_CKPT=${GRAPE_V2_CKPT:-<grape_v2wgs_checkpoint>}   # grape-v2wgs-stage2/last.ckpt (sha256 ff088234...)
 MAIZE_CKPT=${MAIZE_CKPT:-<maize_checkpoint>}   # v6cfullfe-stage2B/last.ckpt (sha256 8dbe647f...)
 THREADS=${THREADS:-8}                    # refmap threads (output does not depend on it)
-ACCEPT_ALIGNMENT=${ACCEPT_ALIGNMENT:-}   # 1 = reuse an existing alignment that has no recorded settings (made by an earlier
-                                         #   version of this script): only if you know how it was made
+ACCEPT_ALIGNMENT=${ACCEPT_ALIGNMENT:-}   # 1 = reuse an existing alignment without a complete settings record (made by an
+                                         #   earlier version of this script): only if you know how it was made
 DEVICE=${DEVICE:-auto}                   # gpu | cpu | auto (= our reference runs: grape models on GPU, maize on CPU)
 GPU_ID=${GPU_ID:-0}                      # which GPU when DEVICE=gpu
 CPU_THREADS=${CPU_THREADS:-2}            # torch threads for a CPU decode (our maize runs used 2)
@@ -62,7 +62,9 @@ case $MODEL in grape61_v2wgs|maize_best25|maize_parents) ;;
 # 1. align (standard grape refmap settings; every option is explained in EXACT_PARAMETERS.md). --no-tsv: the per-read
 #    table is not used by any later step, so it is not written (read counts by status are in refmap.log).
 #    A finished alignment is reused only if it was made with the same settings: they are recorded in
-#    align/reads.npy.settings (binary, index, lift, reads, every refmap option) and compared on the next run.
+#    align/reads.npy.settings (sha256 of the binary, index files, lift and reads; every refmap option) and
+#    compared on the next run.
+#    The sha256 of the ~8 GB index and lift take about 4 s from the file cache, 15 s from disk.
 #    To compare settings, give each one its own OUT.
 REFMAP_OPTS=(-l 19 --ref-prefix=PN40024-T2T_ --lift="$INDEX_DIR/pan.k50_s200.lift" --max-occ=-1
   --ps4g="$A/reads.ps4g" --bin-size=256 --npy="$A/reads.npy" --anchor-dist-npy --anchor-dist-thresh=2000
@@ -70,37 +72,42 @@ REFMAP_OPTS=(-l 19 --ref-prefix=PN40024-T2T_ --lift="$INDEX_DIR/pan.k50_s200.lif
   --exact-max-ref-hits=1 --placed-max-spread=1000000 --min-core-len=100 --err-noclip --err-max-events=1
   --filter-stats --err-stats --no-tsv)
 
-file_id() {   # resolved path and size of an input file
-  if [ -f "$1" ]; then printf '%s (%s bytes)\n' "$(readlink -f "$1")" "$(($(wc -c < "$1")))"; else echo "$1 (not found)"; fi
+file_id() {   # label, file -> resolved path, size and sha256 of the file as stored (path and size alone miss an edit in place)
+  local sum
+  if [ -f "$2" ]; then
+    sum=$(sha256sum < "$2") && [ -n "$sum" ] || { echo "cannot compute the sha256 of $2" >&2; exit 2; }
+    echo "$1: $(readlink -f "$2") ($(($(wc -c < "$2"))) bytes, sha256 ${sum%% *})"
+  elif [ -e "$2" ]; then echo "$1: $2 (a stream, content unknown: never matches; $(date +%s).$$)"
+  else echo "$1: $2 (not found)"; fi
 }
 align_settings() {   # everything that decides the matrix; -M and -t are left out: they do not change the output
   local bin; bin=$(command -v "$RB3" || true)
-  if [ -n "$bin" ]; then
-    echo "binary: $(readlink -f "$bin")"
-    echo "binary md5: $(md5sum < "$bin" | cut -c1-32)"       # two builds can print the same version
-    echo "binary version: $("$bin" version 2>&1 | head -1 || true)"
-  else
-    echo "binary: $RB3 (not found)"
-  fi
-  echo "index: $(file_id "$INDEX_DIR/pan.fmd")"
-  echo "lift: $(file_id "$INDEX_DIR/pan.k50_s200.lift")"
-  echo "reads: $(file_id "$READS")"
+  echo "$FORMAT"
+  file_id binary "${bin:-$RB3}"
+  if [ -n "$bin" ]; then echo "binary version: $("$bin" version 2>&1 | head -1 || true)"; fi
+  # the files refmap opens with these options, besides the reads
+  file_id index "$INDEX_DIR/pan.fmd"
+  file_id "index .ssa" "$INDEX_DIR/pan.fmd.ssa"
+  file_id "index .len.gz" "$INDEX_DIR/pan.fmd.len.gz"
+  file_id lift "$INDEX_DIR/pan.k50_s200.lift"
+  file_id reads "$READS"
   local o
   for o in "${REFMAP_OPTS[@]}"; do     # output files by name only, so a moved OUT still matches
     case $o in --ps4g=*|--npy=*) o="${o%%=*}=${o##*/}";; --lift=*) o="--lift=<lift>";; esac
     echo "refmap option: $o"
   done
 }
+FORMAT="format: 2 (inputs by sha256)"
 SETTINGS=$A/reads.npy.settings
 NOW=$(align_settings)
 if [ ! -s "$A/reads.npy" ]; then
   rm -f "$SETTINGS"
   "$RB3" refmap -M -t "$THREADS" "${REFMAP_OPTS[@]}" "$INDEX_DIR/pan.fmd" "$READS" 2> "$A/refmap.log"
   printf '%s\n' "$NOW" > "$SETTINGS"      # only after refmap succeeded
-elif [ ! -s "$SETTINGS" ]; then
+elif ! grep -qxF "$FORMAT" "$SETTINGS" 2> /dev/null; then   # no record, or an early one without sha256
   if [ "$ACCEPT_ALIGNMENT" != 1 ]; then
-    { echo "STOP: $A/reads.npy exists but has no recorded alignment settings (made by an earlier version of this"
-      echo "script, or its refmap run was interrupted), so it cannot be checked against the current settings."
+    { echo "STOP: $A/reads.npy exists but has no complete record of its alignment settings (made by an earlier"
+      echo "version of this script, or its refmap run was interrupted), so it cannot be checked against the current settings."
       echo "Use a fresh OUT, or remove $A to align again. If you know it was made with the current settings, run once"
       echo "with ACCEPT_ALIGNMENT=1: it is then reused and the current settings are recorded for it."; } >&2
     exit 3

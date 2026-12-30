@@ -196,12 +196,16 @@ leave out `--no-tsv` and write stdout to a file (`| gzip -1 > <aln>/refmap.tsv.g
 
 **Give every comparison its own output folder** (another hit order, other refmap options, another binary, index or
 reads file): a new `<aln>`, or a new `OUT` with `run_grits_grape.sh`. The script keeps a finished alignment and
-records how it was made in `OUT/SAMPLE/align/reads.npy.settings` (path, md5 and version line of the binary; index,
-lift and reads files with their sizes; every refmap option except `-M` and `-t`, which do not change the output). A later
+records how it was made in `OUT/SAMPLE/align/reads.npy.settings` (path, size and sha256
+of the binary, `pan.fmd`, `pan.fmd.ssa`, `pan.fmd.len.gz`, the lift and the reads file as stored; the binary's version
+line; every refmap option except `-M` and `-t`, which do not change the output). These are all the files refmap opens
+for this command. The sha256 are computed on every run, so a file edited in place is noticed even if its size is the
+same; this takes about 4 s with the files in the file cache (measured: `pan.fmd` 2.7 s, `.ssa` 1.0 s, lift 0.5 s)
+and about 15 s when they are read from disk. A later
 run with the same `OUT` and `SAMPLE` reuses the matrix only if all of these are the same; otherwise it stops
 (exit 3), shows the differences and leaves the files alone. Then use a fresh `OUT`, or remove
-`OUT/SAMPLE/align` to align again. A matrix made by the script before 30 December 2026 has no such file, so the
-script stops as well; if you know it was made with the current settings, run once with `ACCEPT_ALIGNMENT=1` to
+`OUT/SAMPLE/align` to align again. A matrix made by an earlier version of the script has no such file (or one
+without sha256), so the script stops as well; if you know it was made with the current settings, run once with `ACCEPT_ALIGNMENT=1` to
 reuse it and record the current settings for it.
 
 Every option, what it does, and the program default:
